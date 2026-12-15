@@ -1,378 +1,238 @@
 import OMAReductions.R_Erdos1191_erdos_1191_parts_ii_R1
 
 /-!
-# A polylogarithmic pair-sum encoding (Erdős Problem 1191 ii, step R1.H2)
+A quartic window for the log-label encoding of Erdos 1191(ii).
+Adapted from our recursive proof in #294398, based on the mixed radix
+construction by @anmolspace and the label and square idea in #3944.
+See also the previous solution by @sebastianbachmaier, #13246.
 
-E writes the binary expansion of a in chunks of lengths 1, 2, 4, 8, ...; each chunk
-is placed in a slot of radix 2^(2^k) * 64, so pair sums never carry between slots.
-The 6 spare bits of each slot hold the k-th binary digit of j = log2 a and the
-k-th base-4 digit of j^2. Unique mixed-radix digits of E a + E b then give a + b,
-j_a + j_b and j_a^2 + j_b^2, which determine the label pair. With log2 a < 2^(K+1)
-only K + 1 = O(log log a) slots are used, so E a is at most 58 a (1 + log2 a)^6.
+Store digits of the label in base 16 and of its square in base 256.
+Two labels use 31 possible digit sums and two squares use 511.
+With a carry bit for the data the overhead factor is 31682 < 16^4 / 2.
+Fifteen times 16^t payload bits in block t align the payload capacity
+with the label capacity. No multiplicative constant is needed in H2.
 -/
 
-open Filter Set
+namespace DyadicCode
 
+structure Digits where
+  data : ℕ
+  index : ℕ
+  square : ℕ
 
-namespace OMAH2Enc
+def weight (x : Digits) : ℕ := x.data + x.index + x.square
 
-open Finset
+def base (t : ℕ) : ℕ := 2 ^ (15 * 16 ^ t)
 
-/-- mixed radix place values -/
-def Pr (r : ℕ → ℕ) (k : ℕ) : ℕ := ∏ i ∈ range k, r i
+lemma one_lt_base (t : ℕ) : 1 < base t := by
+  exact one_lt_pow₀ (by decide) (by positivity)
 
-lemma Pr_succ (r : ℕ → ℕ) (k : ℕ) : Pr r (k + 1) = Pr r k * r k := by
-  simp [Pr, prod_range_succ]
+def tail (t : ℕ) (x : Digits) : Digits :=
+  ⟨x.data / base t, x.index / 16, x.square / 256⟩
 
-lemma Pr_pos (r : ℕ → ℕ) (hr : ∀ i, 0 < r i) (k : ℕ) : 0 < Pr r k :=
-  prod_pos (fun i _ => hr i)
+def digit (t : ℕ) (x : Digits) : ℕ :=
+  15841 * (x.data % base t) + 31 * (x.square % 256) + x.index % 16
 
-lemma Pr_const (c k : ℕ) : Pr (fun _ => c) k = c ^ k := by
-  simp [Pr]
+lemma half (t : ℕ) (x : Digits) : 2 * weight (tail t x) ≤ weight x := by
+  have h := (Nat.mul_le_mul_right (x.data / base t) (one_lt_base t)).trans
+    (Nat.mul_div_le x.data (base t))
+  simp only [weight,tail]
+  omega
 
-lemma Pr_mono (r : ℕ → ℕ) (hr : ∀ i, 0 < r i) {m n : ℕ} (h : m ≤ n) : Pr r m ≤ Pr r n := by
-  induction n, h using Nat.le_induction with
-  | base => exact le_rfl
-  | succ n _ ih =>
-    rw [Pr_succ]
-    exact ih.trans (Nat.le_mul_of_pos_right _ (hr n))
+def pack (t : ℕ) (x : Digits) : ℕ :=
+  if h : weight x = 0 then 0 else digit t x + (31682 * base t) * pack (t+1) (tail t x)
+termination_by weight x
+decreasing_by have := half t x; omega
 
-lemma decomp (r : ℕ → ℕ) (x : ℕ) : ∀ n, x % Pr r n = ∑ k ∈ range n, (x / Pr r k % r k) * Pr r k
-  | 0 => by simp [Pr, Nat.mod_one]
-  | n + 1 => by
-    rw [sum_range_succ, ← decomp r x n, Pr_succ, Nat.mod_mul]
+lemma pack_zero (t : ℕ) : pack t ⟨0,0,0⟩ = 0 := by rw [pack]; rfl
+
+lemma pack_eq (t : ℕ) (x : Digits) :
+    pack t x = digit t x + (31682 * base t) * pack (t+1) (tail t x) := by
+  rw [pack]
+  split
+  · next h =>
+      rcases x with ⟨a,b,c⟩
+      change a+b+c=0 at h
+      have ha : a=0 := by omega
+      have hb : b=0 := by omega
+      have hc : c=0 := by omega
+      subst_vars
+      simp [digit,tail,pack_zero]
+  · rfl
+
+lemma sumdigit_lt (t : ℕ) (x y : Digits) : digit t x + digit t y < 31682 * base t := by
+  have h := one_lt_base t
+  have hx := Nat.mod_lt x.data (by omega : 0 < base t)
+  have hy := Nat.mod_lt y.data (by omega : 0 < base t)
+  unfold digit
+  omega
+
+lemma split_sum (r u v u' v' : ℕ) (hr : 0 < r) (hu : u < r) (hu' : u' < r)
+    (h : u + r*v = u' + r*v') : u = u' ∧ v = v' := by
+  have hmod := congrArg (· % r) h
+  simp [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hu, Nat.mod_eq_of_lt hu'] at hmod
+  exact ⟨hmod, Nat.eq_of_mul_eq_mul_left hr (by omega)⟩
+
+lemma restore (r a b c d : ℕ)
+    (hmod : a % r + b % r = c % r + d % r)
+    (hdiv : a / r + b / r = c / r + d / r) : a + b = c + d := by
+  have hmul := congrArg (r * ·) hdiv
+  simp only [Nat.mul_add] at hmul
+  have ha := Nat.mod_add_div a r
+  have hb := Nat.mod_add_div b r
+  have hc := Nat.mod_add_div c r
+  have hd := Nat.mod_add_div d r
+  omega
+
+lemma sums_injective (t : ℕ) (x y z w : Digits)
+    (h : pack t x + pack t y = pack t z + pack t w) :
+    x.data+y.data=z.data+w.data ∧ x.index+y.index=z.index+w.index ∧
+    x.square+y.square=z.square+w.square := by
+  by_cases small : weight x + weight y + weight z + weight w = 0
+  · unfold weight at small
+    omega
+  have hr : 0 < 31682 * base t := Nat.mul_pos (by decide) (lt_trans Nat.zero_lt_one (one_lt_base t))
+  rw [pack_eq t x, pack_eq t y, pack_eq t z, pack_eq t w] at h
+  let r := 31682 * base t
+  have h' : (digit t x + digit t y) + r*(pack (t+1) (tail t x) + pack (t+1) (tail t y)) =
+      (digit t z + digit t w) + r*(pack (t+1) (tail t z) + pack (t+1) (tail t w)) := by
+    dsimp [r]
+    simpa only [Nat.mul_add, Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using h
+  obtain ⟨hmod,hquot⟩ := split_sum r _ _ _ _ hr (sumdigit_lt t x y) (sumdigit_lt t z w) h'
+  obtain ⟨ha,hb,hc⟩ := sums_injective (t+1) (tail t x) (tail t y) (tail t z) (tail t w) hquot
+  simp only [tail] at ha hb hc
+  unfold digit at hmod
+  exact ⟨restore (base t) _ _ _ _ (by omega) ha,
+    restore 16 _ _ _ _ (by omega) hb, restore 256 _ _ _ _ (by omega) hc⟩
+termination_by weight x + weight y + weight z + weight w
+decreasing_by
+  have hx := half t x
+  have hy := half t y
+  have hz := half t z
+  have hw := half t w
+  omega
+
+def capacity (t : ℕ) : ℕ → ℕ
+  | 0 => 1
+  | n+1 => base t * capacity (t+1) n
+
+lemma capacity_formula (t n : ℕ) : capacity t n = 2 ^ (16 ^ t * (16 ^ n - 1)) := by
+  induction n generalizing t with
+  | zero => simp [capacity]
+  | succ n ih =>
+    rw [capacity, ih, base, ← pow_add]
+    congr 1
+    have hn : 0 < 16^n := by positivity
+    have h : 16^(n+1)-1 = 15+16*(16^n-1) := by rw [pow_succ]; omega
+    rw [h, pow_succ (16:ℕ) t]
     ring
 
-lemma decomp' (r : ℕ → ℕ) (x n : ℕ) (hx : x < Pr r n) :
-    x = ∑ k ∈ range n, (x / Pr r k % r k) * Pr r k := by
-  rw [← decomp, Nat.mod_eq_of_lt hx]
-
-lemma sum_lt (r : ℕ → ℕ) (d : ℕ → ℕ) : ∀ n, (∀ k < n, d k < r k) →
-    ∑ k ∈ range n, d k * Pr r k < Pr r n
-  | 0, _ => by simp [Pr]
-  | n + 1, hd => by
-    rw [sum_range_succ, Pr_succ]
-    have h1 := sum_lt r d n (fun k hk => hd k (by omega))
-    have h2 : d n + 1 ≤ r n := hd n (by omega)
-    calc ∑ k ∈ range n, d k * Pr r k + d n * Pr r n
-        < Pr r n + d n * Pr r n := by omega
-      _ = (d n + 1) * Pr r n := by ring
-      _ ≤ r n * Pr r n := Nat.mul_le_mul_right _ h2
-      _ = Pr r n * r n := by ring
-
-lemma uniq (r : ℕ → ℕ) (hr : ∀ i, 0 < r i) (d e : ℕ → ℕ) : ∀ n, (∀ k < n, d k < r k) →
-    (∀ k < n, e k < r k) →
-    ∑ k ∈ range n, d k * Pr r k = ∑ k ∈ range n, e k * Pr r k → ∀ k < n, d k = e k
-  | 0, _, _, _ => by intro k hk; omega
-  | n + 1, hd, he, h => by
-    rw [sum_range_succ, sum_range_succ] at h
-    have hA := sum_lt r d n (fun k hk => hd k (by omega))
-    have hB := sum_lt r e n (fun k hk => he k (by omega))
-    have hP := Pr_pos r hr n
-    set A := ∑ k ∈ range n, d k * Pr r k
-    set B := ∑ k ∈ range n, e k * Pr r k
-    have h1 : (A + d n * Pr r n) / Pr r n = d n := by
-      rw [Nat.add_mul_div_right _ _ hP, Nat.div_eq_of_lt hA, zero_add]
-    have h2 : (B + e n * Pr r n) / Pr r n = e n := by
-      rw [Nat.add_mul_div_right _ _ hP, Nat.div_eq_of_lt hB, zero_add]
-    have h3 : (A + d n * Pr r n) % Pr r n = A := by
-      rw [Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hA]
-    have h4 : (B + e n * Pr r n) % Pr r n = B := by
-      rw [Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hB]
-    have hdn : d n = e n := by rw [← h1, ← h2, h]
-    have hAB : A = B := by rw [← h3, ← h4, h]
-    have ih := uniq r hr d e n (fun k hk => hd k (by omega)) (fun k hk => he k (by omega)) hAB
-    intro k hk
-    rcases Nat.lt_succ_iff_lt_or_eq.mp hk with hk | hk
-    · exact ih k hk
-    · subst hk; exact hdn
-
-/-- radix of the k-th slot -/
-def R (k : ℕ) : ℕ := 2 ^ (2 ^ k) * 64
-
-/-- radix of the k-th chunk of the plain binary number -/
-def C (k : ℕ) : ℕ := 2 ^ (2 ^ k)
-
-def alpha (a k : ℕ) : ℕ := a / Pr C k % C k
-
-def code (j k : ℕ) : ℕ := j / 2 ^ k % 2 + 4 * (j ^ 2 / 4 ^ k % 4)
-
-def digit (a k : ℕ) : ℕ := 32 * alpha a k + code (Nat.log 2 a) k
-
-def E (a : ℕ) : ℕ := ∑ k ∈ range (a + 1), digit a k * Pr R k
-
-lemma C_pos (i : ℕ) : 0 < C i := by unfold C; positivity
-lemma R_pos (i : ℕ) : 0 < R i := by unfold R; positivity
-
-lemma two_mul_PrC (k : ℕ) : 2 * Pr C k = 2 ^ (2 ^ k) := by
-  induction k with
-  | zero => simp [Pr]
-  | succ k ih =>
-    rw [Pr_succ, ← mul_assoc, ih, C, ← pow_add, pow_succ]
-    ring_nf
-
-lemma PrR_eq (k : ℕ) : Pr R k = Pr C k * 64 ^ k := by
-  simp only [Pr, R, C, prod_mul_distrib, prod_const, card_range]
-
-lemma pow_le_PrC (k : ℕ) : 2 ^ k ≤ Pr C k := by
-  have h := two_mul_PrC k
-  have : 2 ^ (k + 1) ≤ 2 ^ (2 ^ k) :=
-    Nat.pow_le_pow_right (by norm_num) (Nat.lt_two_pow_self)
-  rw [pow_succ] at this
-  omega
-
-lemma alpha_lt (a k : ℕ) : alpha a k < C k := Nat.mod_lt _ (C_pos k)
-
-lemma code_le (j k : ℕ) : code j k ≤ 13 := by
-  unfold code
-  have := Nat.mod_lt (j / 2 ^ k) (show 0 < 2 by norm_num)
-  have := Nat.mod_lt (j ^ 2 / 4 ^ k) (show 0 < 4 by norm_num)
-  omega
-
-lemma code_zero (j k : ℕ) (h : j < 2 ^ k) : code j k = 0 := by
-  unfold code
-  have h2 : j ^ 2 < 4 ^ k := by
-    rw [show (4 : ℕ) = 2 ^ 2 by norm_num, ← pow_mul, mul_comm, pow_mul]
-    exact Nat.pow_lt_pow_left h (by norm_num)
-  rw [Nat.div_eq_of_lt h, Nat.div_eq_of_lt h2]
-
-lemma digit_zero (a k : ℕ) (ha : a < Pr C k) (hj : Nat.log 2 a < 2 ^ k) : digit a k = 0 := by
-  unfold digit alpha
-  rw [Nat.div_eq_of_lt ha, code_zero _ _ hj]
-  simp
-
-lemma digit_zero_of_gt (a k : ℕ) (hk : a < k) : digit a k = 0 := by
-  apply digit_zero
-  · exact lt_of_lt_of_le (hk.trans Nat.lt_two_pow_self) (pow_le_PrC k)
-  · exact lt_of_le_of_lt (Nat.log_le_self 2 a) (hk.trans Nat.lt_two_pow_self)
-
-lemma E_eq (a n : ℕ) (hn : a < n) : E a = ∑ k ∈ range n, digit a k * Pr R k := by
-  unfold E
-  apply sum_subset
-  · intro k hk; simp at hk ⊢; omega
-  · intro k _ hk
-    simp at hk
-    rw [digit_zero_of_gt a k (by omega), zero_mul]
-
-lemma pair_of_sq {p q s t : ℕ} (h1 : p + q = s + t) (h2 : p ^ 2 + q ^ 2 = s ^ 2 + t ^ 2) :
-    (p = s ∧ q = t) ∨ (p = t ∧ q = s) := by
-  have hq : (q : ℤ) = s + t - p := by omega
-  have h2' : (p : ℤ) ^ 2 + q ^ 2 = s ^ 2 + t ^ 2 := by exact_mod_cast h2
-  rw [hq] at h2'
-  have h3 : 2 * (((p : ℤ) - s) * (p - t)) = 0 := by linear_combination h2'
-  have : ((p : ℤ) - s) * (p - t) = 0 := by omega
-  rcases mul_eq_zero.mp this with h | h
-  · left; omega
-  · right; omega
-
-lemma digit_add_lt (a b k : ℕ) : digit a k + digit b k < R k := by
-  unfold digit R
-  have h1 := alpha_lt a k
-  have h2 := alpha_lt b k
-  have h3 := code_le (Nat.log 2 a) k
-  have h4 := code_le (Nat.log 2 b) k
-  unfold C at h1 h2
-  omega
-
-lemma decode (a b u v : ℕ) (h : E a + E b = E u + E v) :
-    a + b = u + v ∧ ((Nat.log 2 a = Nat.log 2 u ∧ Nat.log 2 b = Nat.log 2 v) ∨
-         (Nat.log 2 a = Nat.log 2 v ∧ Nat.log 2 b = Nat.log 2 u)) := by
-  set n := a + b + u + v + 1 with hn
-  rw [E_eq a n (by omega), E_eq b n (by omega), E_eq u n (by omega), E_eq v n (by omega),
-    ← sum_add_distrib, ← sum_add_distrib] at h
-  simp only [← add_mul] at h
-  have hd := uniq R R_pos (fun k => digit a k + digit b k) (fun k => digit u k + digit v k) n
-    (fun k _ => digit_add_lt a b k) (fun k _ => digit_add_lt u v k) h
-  -- per-slot equalities
-  have hα : ∀ k < n, alpha a k + alpha b k = alpha u k + alpha v k := by
-    intro k hk
-    have := hd k hk
-    simp only [digit] at this
-    have := code_le (Nat.log 2 a) k
-    have := code_le (Nat.log 2 b) k
-    have := code_le (Nat.log 2 u) k
-    have := code_le (Nat.log 2 v) k
+lemma bound (t n : ℕ) (x : Digits) (ha : x.data < capacity t (n+1))
+    (hb : x.index < 16^(n+1)) (hc : x.square < 256^(n+1)) :
+    pack t x < 31682^(n+1) * (x.data + capacity t n) := by
+  induction n generalizing t x with
+  | zero =>
+    simp only [capacity, Nat.mul_one] at ha
+    simp only [Nat.zero_add, pow_one] at hb hc
+    have htail : tail t x = ⟨0,0,0⟩ := by
+      simp [tail, Nat.div_eq_of_lt ha, Nat.div_eq_of_lt hb, Nat.div_eq_of_lt hc]
+    rw [pack_eq, htail, pack_zero]
+    simp [digit, Nat.mod_eq_of_lt ha, Nat.mod_eq_of_lt hb, Nat.mod_eq_of_lt hc, capacity]
     omega
-  have hc : ∀ k < n, code (Nat.log 2 a) k + code (Nat.log 2 b) k =
-      code (Nat.log 2 u) k + code (Nat.log 2 v) k := by
-    intro k hk
-    have := hd k hk
-    simp only [digit] at this
-    have := hα k hk
-    omega
-  have hbit : ∀ x y z w : ℕ, ∀ k < n, code x k + code y k = code z k + code w k →
-      x / 2 ^ k % 2 + y / 2 ^ k % 2 = z / 2 ^ k % 2 + w / 2 ^ k % 2 ∧
-      x ^ 2 / 4 ^ k % 4 + y ^ 2 / 4 ^ k % 4 = z ^ 2 / 4 ^ k % 4 + w ^ 2 / 4 ^ k % 4 := by
-    intro x y z w k _ hxy
-    unfold code at hxy
-    have := Nat.mod_lt (x / 2 ^ k) (show 0 < 2 by norm_num)
-    have := Nat.mod_lt (y / 2 ^ k) (show 0 < 2 by norm_num)
-    have := Nat.mod_lt (z / 2 ^ k) (show 0 < 2 by norm_num)
-    have := Nat.mod_lt (w / 2 ^ k) (show 0 < 2 by norm_num)
-    omega
-  have hlt : ∀ x, x < n → x < Pr C n := fun x hx =>
-    lt_of_lt_of_le (hx.trans Nat.lt_two_pow_self) (pow_le_PrC n)
-  have hlog : ∀ x, x < n → Nat.log 2 x < 2 ^ n := fun x hx =>
-    lt_of_le_of_lt (Nat.log_le_self 2 x) (hx.trans Nat.lt_two_pow_self)
-  have hlog2 : ∀ x, x < n → (Nat.log 2 x) ^ 2 < 4 ^ n := by
-    intro x hx
-    rw [show (4 : ℕ) = 2 ^ 2 by norm_num, ← pow_mul, mul_comm, pow_mul]
-    exact Nat.pow_lt_pow_left (hlog x hx) (by norm_num)
-  have dA : ∀ x, x < n → x = ∑ k ∈ range n, alpha x k * Pr C k := fun x hx =>
-    decomp' C x n (hlt x hx)
-  have dJ : ∀ x, x < n → Nat.log 2 x = ∑ k ∈ range n, (Nat.log 2 x / 2 ^ k % 2) * 2 ^ k := by
-    intro x hx
-    have := decomp' (fun _ => 2) (Nat.log 2 x) n (by rw [Pr_const]; exact hlog x hx)
-    simpa only [Pr_const] using this
-  have dQ : ∀ x, x < n →
-      (Nat.log 2 x) ^ 2 = ∑ k ∈ range n, ((Nat.log 2 x) ^ 2 / 4 ^ k % 4) * 4 ^ k := by
-    intro x hx
-    have := decomp' (fun _ => 4) ((Nat.log 2 x) ^ 2) n (by rw [Pr_const]; exact hlog2 x hx)
-    simpa only [Pr_const] using this
-  refine ⟨?_, ?_⟩
-  · rw [dA a (by omega), dA b (by omega), dA u (by omega), dA v (by omega),
-      ← sum_add_distrib, ← sum_add_distrib]
-    apply sum_congr rfl
-    intro k hk
-    rw [← add_mul, ← add_mul, hα k (mem_range.mp hk)]
-  · apply pair_of_sq
-    · rw [dJ a (by omega), dJ b (by omega), dJ u (by omega), dJ v (by omega),
-        ← sum_add_distrib, ← sum_add_distrib]
-      apply sum_congr rfl
-      intro k hk
-      rw [← add_mul, ← add_mul, (hbit _ _ _ _ k (mem_range.mp hk) (hc k (mem_range.mp hk))).1]
-    · rw [dQ a (by omega), dQ b (by omega), dQ u (by omega), dQ v (by omega),
-        ← sum_add_distrib, ← sum_add_distrib]
-      apply sum_congr rfl
-      intro k hk
-      rw [← add_mul, ← add_mul, (hbit _ _ _ _ k (mem_range.mp hk) (hc k (mem_range.mp hk))).2]
-
-lemma PrC_le (a j K : ℕ) (ha : 1 ≤ a) (hj : j = Nat.log 2 a) (hK : K = Nat.log 2 (j + 1)) :
-    Pr C K ≤ a := by
-  have h1 : 2 ^ K ≤ j + 1 := by rw [hK]; exact Nat.pow_log_le_self 2 (by omega)
-  have h2 : 2 ^ j ≤ a := by rw [hj]; exact Nat.pow_log_le_self 2 (by omega)
-  have h3 := two_mul_PrC K
-  have h4 : 2 ^ (2 ^ K) ≤ 2 ^ (j + 1) := Nat.pow_le_pow_right (by norm_num) h1
-  rw [pow_succ] at h4
-  omega
-
-lemma lt_PrC (a j K : ℕ) (hj : j = Nat.log 2 a) (hK : K = Nat.log 2 (j + 1)) :
-    a < Pr C (K + 1) := by
-  have h1 : j + 1 < 2 ^ (K + 1) := by rw [hK]; exact Nat.lt_pow_succ_log_self (by norm_num) _
-  have h2 : a < 2 ^ (j + 1) := by rw [hj]; exact Nat.lt_pow_succ_log_self (by norm_num) _
-  have h3 := two_mul_PrC (K + 1)
-  have h4 : 2 ^ (j + 2) ≤ 2 ^ (2 ^ (K + 1)) := Nat.pow_le_pow_right (by norm_num) h1
-  rw [pow_succ] at h4
-  omega
-
-lemma sum_PrC_le : ∀ m, ∑ k ∈ range (m + 1), Pr C k ≤ 2 * Pr C m
-  | 0 => by simp [Pr]
-  | m + 1 => by
-    rw [sum_range_succ]
-    have ih := sum_PrC_le m
-    have h : 2 * Pr C m ≤ Pr C (m + 1) := by
-      rw [Pr_succ, mul_comm]
-      apply Nat.mul_le_mul_left
-      unfold C
-      exact le_self_pow₀ (by norm_num) (by positivity)
-    omega
-
-lemma E_le (a : ℕ) (ha : 1 ≤ a) : E a ≤ 58 * a * (Nat.log 2 a + 1) ^ 6 := by
-  obtain ⟨j, hj⟩ : ∃ j, j = Nat.log 2 a := ⟨_, rfl⟩
-  obtain ⟨K, hK⟩ : ∃ K, K = Nat.log 2 (j + 1) := ⟨_, rfl⟩
-  rw [← hj]
-  have hK1 : 2 ^ K ≤ j + 1 := by rw [hK]; exact Nat.pow_log_le_self 2 (by omega)
-  have hjK : j < 2 ^ (K + 1) := by
-    have h : j + 1 < 2 ^ (K + 1) := by rw [hK]; exact Nat.lt_pow_succ_log_self (by norm_num) _
-    omega
-  have hlt := lt_PrC a j K hj hK
-  have hE : E a = ∑ k ∈ range (K + 1), digit a k * Pr R k := by
-    unfold E
-    symm
-    apply sum_subset_zero_on_sdiff
-    · intro k hk
-      simp only [Finset.mem_range] at hk ⊢
-      have : K + 1 ≤ a + 1 := by
-        by_contra hc
-        have h3 : Pr C (a + 1) ≤ Pr C K := Pr_mono C C_pos (by omega)
-        have h4 : a + 1 < Pr C (a + 1) :=
-          lt_of_lt_of_le Nat.lt_two_pow_self (pow_le_PrC (a + 1))
-        have h5 := PrC_le a j K ha hj hK
-        omega
+  | succ n ih =>
+    have hv := lt_trans Nat.zero_lt_one (one_lt_base t)
+    have ha' : (tail t x).data < capacity (t+1) (n+1) := by
+      exact (Nat.div_lt_iff_lt_mul hv).mpr (by simpa [capacity, Nat.mul_comm] using ha)
+    have hb' : (tail t x).index < 16^(n+1) :=
+      (Nat.div_lt_iff_lt_mul (by decide : 0 < 16)).mpr (by simpa only [pow_succ (16:ℕ) (n+1)] using hb)
+    have hc' : (tail t x).square < 256^(n+1) :=
+      (Nat.div_lt_iff_lt_mul (by decide : 0 < 256)).mpr (by simpa only [pow_succ (256:ℕ) (n+1)] using hc)
+    have ht := ih (t+1) (tail t x) ha' hb' hc'
+    have hd : digit t x < 31682*base t := by
+      have := sumdigit_lt t x ⟨0,0,0⟩
       omega
-    · intro k hk
-      simp only [Finset.mem_sdiff, Finset.mem_range] at hk
-      rw [digit_zero a k, zero_mul]
-      · exact lt_of_lt_of_le hlt (Pr_mono C C_pos (by omega))
-      · rw [← hj]; exact lt_of_lt_of_le hjK (Nat.pow_le_pow_right (by norm_num) (by omega))
-    · intro k _; rfl
-  have hA : ∑ k ∈ range (K + 1), alpha a k * Pr C k = a :=
-    (decomp' C a (K + 1) hlt).symm
-  have hS := sum_PrC_le K
-  have hL := PrC_le a j K ha hj hK
-  have h64 : 64 ^ K ≤ (j + 1) ^ 6 := by
-    calc 64 ^ K = (2 ^ K) ^ 6 := by rw [← pow_mul, mul_comm, pow_mul]; norm_num
-      _ ≤ (j + 1) ^ 6 := Nat.pow_le_pow_left hK1 6
-  have hbound : ∀ k ∈ range (K + 1), digit a k * Pr R k ≤
-      (32 * (alpha a k * Pr C k) + 13 * Pr C k) * 64 ^ K := by
-    intro k hk
-    rw [PrR_eq]
-    have hk' : k ≤ K := by simp at hk; omega
-    have h1 : 64 ^ k ≤ 64 ^ K := Nat.pow_le_pow_right (by norm_num) hk'
-    have h2 : digit a k ≤ 32 * alpha a k + 13 := by
-      unfold digit; have := code_le (Nat.log 2 a) k; omega
-    calc digit a k * (Pr C k * 64 ^ k) ≤ (32 * alpha a k + 13) * (Pr C k * 64 ^ K) :=
-          Nat.mul_le_mul h2 (Nat.mul_le_mul_left _ h1)
-      _ = (32 * (alpha a k * Pr C k) + 13 * Pr C k) * 64 ^ K := by ring
-  calc E a ≤ ∑ k ∈ range (K + 1), (32 * (alpha a k * Pr C k) + 13 * Pr C k) * 64 ^ K := by
-        rw [hE]; exact sum_le_sum hbound
-    _ = (32 * (∑ k ∈ range (K + 1), alpha a k * Pr C k) +
-          13 * ∑ k ∈ range (K + 1), Pr C k) * 64 ^ K := by
-        rw [← sum_mul, sum_add_distrib, mul_sum, mul_sum]
-    _ ≤ (32 * a + 13 * (2 * a)) * 64 ^ K := by
-        rw [hA]; apply Nat.mul_le_mul_right; omega
-    _ = 58 * a * 64 ^ K := by ring
-    _ ≤ 58 * a * (j + 1) ^ 6 := Nat.mul_le_mul_left _ h64
+    have htail : pack (t+1) (tail t x) + 1 ≤ 31682^(n+1)*(x.data / base t + capacity (t+1) n) := ht
+    rw [pack_eq]
+    calc
+      _ < 31682 * base t * (pack (t+1) (tail t x) + 1) := by rw [Nat.mul_add]; omega
+      _ ≤ 31682 * base t * (31682^(n+1)*(x.data / base t + capacity (t+1) n)) :=
+        Nat.mul_le_mul_left _ htail
+      _ = 31682^((n+1)+1)*(x.data / base t * base t + capacity t (n+1)) := by rw [capacity, pow_succ (31682:ℕ) (n+1)]; ring
+      _ ≤ _ := Nat.mul_le_mul_left _ (Nat.add_le_add_right (Nat.div_mul_le_self ..) _)
 
-lemma le_E (a : ℕ) : a ≤ E a := by
-  rw [E_eq a (a + 1) (by omega)]
-  have hlt : a < Pr C (a + 1) :=
-    lt_of_lt_of_le (Nat.lt_two_pow_self.trans (Nat.pow_lt_pow_right (by norm_num) (by omega)))
-      (pow_le_PrC (a + 1))
-  conv_lhs => rw [decomp' C a (a + 1) hlt]
-  apply sum_le_sum
-  intro k _
-  rw [PrR_eq]
-  apply Nat.mul_le_mul
-  · show alpha a k ≤ digit a k
-    unfold digit; omega
-  · exact Nat.le_mul_of_pos_right _ (by positivity)
+def E (a : ℕ) : ℕ := pack 0 ⟨a, Nat.log 2 a, (Nat.log 2 a)^2⟩
 
-theorem H2_main : ∃ (E : ℕ → ℕ) (d : ℕ),
-    (∀ a b u v, E a + E b = E u + E v →
-      a + b = u + v ∧
-        ((Nat.log 2 a = Nat.log 2 u ∧ Nat.log 2 b = Nat.log 2 v) ∨
-         (Nat.log 2 a = Nat.log 2 v ∧ Nat.log 2 b = Nat.log 2 u))) ∧
-    ∀ᶠ x : ℕ in atTop, ∀ a ∈ Set.Icc 1 (x / (1 + Nat.log 2 x) ^ d), E a ∈ Set.Icc 1 x := by
-  refine ⟨E, 7, decode, ?_⟩
-  rw [Filter.eventually_atTop]
-  refine ⟨2 ^ 57, fun x hx a ha => ?_⟩
-  obtain ⟨ha1, ha2⟩ := ha
-  set L := Nat.log 2 x
-  have hL : 57 ≤ L := Nat.le_log_of_pow_le (by norm_num) hx
-  have hmul : a * (1 + L) ^ 7 ≤ x :=
-    (Nat.mul_le_mul_right _ ha2).trans (Nat.div_mul_le_self _ _)
-  have hax : a ≤ x := le_trans (Nat.le_mul_of_pos_right _ (by positivity)) hmul
-  have hj : Nat.log 2 a ≤ L := Nat.log_mono_right hax
-  refine ⟨le_trans ha1 (le_E a), ?_⟩
-  calc E a ≤ 58 * a * (Nat.log 2 a + 1) ^ 6 := E_le a ha1
-    _ ≤ (1 + L) * a * (1 + L) ^ 6 := by
-        apply Nat.mul_le_mul
-        · apply Nat.mul_le_mul_right; omega
-        · apply Nat.pow_le_pow_left; omega
-    _ = a * (1 + L) ^ 7 := by ring
-    _ ≤ x := hmul
+lemma pair_power_sums {i j k l : ℕ} (h₁ : i+j=k+l) (h₂ : i^2+j^2=k^2+l^2) :
+    (i=k ∧ j=l) ∨ (i=l ∧ j=k) := by
+  have u : (i:ℤ)+j=k+l := by exact_mod_cast h₁
+  have v : (i:ℤ)^2+j^2=k^2+l^2 := by exact_mod_cast h₂
+  have hz : 2*((i:ℤ)-k)*((i:ℤ)-l) = 0 := by
+    linear_combination v + ((i:ℤ)-j-k-l) * u
+  rcases mul_eq_zero.mp hz with h|h <;> omega
 
-end OMAH2Enc
+theorem E_sums (a b u v : ℕ) (h : E a + E b = E u + E v) :
+    a+b=u+v ∧ ((Nat.log 2 a=Nat.log 2 u ∧ Nat.log 2 b=Nat.log 2 v) ∨
+               (Nat.log 2 a=Nat.log 2 v ∧ Nat.log 2 b=Nat.log 2 u)) := by
+  obtain ⟨ha,hb,hc⟩ := sums_injective 0 _ _ _ _ h
+  exact ⟨ha,pair_power_sums hb hc⟩
 
-theorem OMA.solution : OMA.R_Erdos1191_erdos_1191_parts_ii_R1.H2 := OMAH2Enc.H2_main
+lemma E_zero : E 0 = 0 := by simpa [E] using pack_zero 0
+
+lemma scale (L : ℕ) (hL : 16^16 ≤ L) :
+    31682^(Nat.log 16 (L+1)+1)*2 ≤ (1+L)^4 := by
+  let k := Nat.log 16 (L+1)
+  have hk : 16 ≤ k := Nat.le_log_of_pow_le (by decide) (by omega)
+  calc
+    _ = 31682^k*63364 := by rw [pow_succ]; ring
+    _ ≤ 31682^k*2^k := Nat.mul_le_mul_left _ ((by decide : 63364 ≤ 2^16).trans
+      (Nat.pow_le_pow_right (by decide) hk))
+    _ ≤ (16^4)^k := by rw [← mul_pow]; exact Nat.pow_le_pow_left (by decide) _
+    _ = (16^k)^4 := by rw [← pow_mul, ← pow_mul, mul_comm 4]
+    _ ≤ _ := Nat.pow_le_pow_left (by rw [add_comm]; exact Nat.pow_log_le_self 16 (by omega)) _
+
+open Filter
+
+lemma log_ge (b : ℕ) : ∀ᶠ x : ℕ in atTop, b ≤ Nat.log 2 x :=
+  (eventually_ge_atTop (2^b)).mono fun x hx => Nat.le_log_of_pow_le (by decide) hx
+
+theorem window : ∀ᶠ x : ℕ in atTop, ∀ a ∈ Set.Icc 1 (x / (1+Nat.log 2 x)^4),
+    E a ∈ Set.Icc 1 x := by
+  filter_upwards [log_ge (16^16)] with x hx a ha
+  obtain ⟨hp,hu⟩ := Set.mem_Icc.mp ha
+  refine ⟨?_,?_⟩
+  · by_contra! he
+    have := (E_sums a 0 0 0 (by rw [E_zero]; omega)).1
+    omega
+  have hax := hu.trans (Nat.div_le_self ..)
+  let j := Nat.log 2 a
+  let k := Nat.log 16 (j+1)
+  have hk : 16^k ≤ j+1 := Nat.pow_log_le_self 16 (by omega)
+  have hl : j+1 < 16^(k+1) := Nat.lt_pow_succ_log_self (by decide) _
+  have hb : a < capacity 0 (k+1) := by
+    rw [capacity_formula, pow_zero, one_mul]
+    exact (Nat.lt_pow_succ_log_self (by decide : 1 < 2) a).trans_le
+      (Nat.pow_le_pow_right (by decide) (show j+1 ≤ _ by omega))
+  have hsq : j^2 < 256^(k+1) := by
+    have h := Nat.pow_lt_pow_left (show j < 16^(k+1) by omega) (by decide : 2 ≠ 0)
+    rw [← pow_mul, mul_comm (k+1) 2, pow_mul] at h
+    exact h
+  have hc : capacity 0 k ≤ a := by
+    rw [capacity_formula, pow_zero, one_mul]
+    exact (Nat.pow_le_pow_right (by decide : 0 < 2) (show 16^k-1 ≤ j by omega)).trans
+      (Nat.pow_log_le_self 2 (by omega))
+  have hm : k ≤ Nat.log 16 (Nat.log 2 x+1) :=
+    Nat.log_mono_right (Nat.add_le_add_right (Nat.log_mono_right hax) _)
+  calc
+    E a ≤ 31682^(k+1)*(a+capacity 0 k) := (bound 0 k ⟨a,j,j^2⟩ hb (by dsimp; omega) hsq).le
+    _ ≤ 31682^(k+1)*(a+a) := Nat.mul_le_mul_left _ (Nat.add_le_add_left hc _)
+    _ = a*(31682^(k+1)*2) := by ring
+    _ ≤ a*(1+Nat.log 2 x)^4 := Nat.mul_le_mul_left _ ((Nat.mul_le_mul_right 2
+      (Nat.pow_le_pow_right (by decide) (Nat.succ_le_succ hm))).trans
+      (scale _ hx))
+    _ ≤ x := (Nat.le_div_iff_mul_le (by positivity)).mp hu
+
+end DyadicCode
+
+theorem OMA.solution : OMA.R_Erdos1191_erdos_1191_parts_ii_R1.H2 :=
+  ⟨DyadicCode.E,4,DyadicCode.E_sums,DyadicCode.window⟩
+
