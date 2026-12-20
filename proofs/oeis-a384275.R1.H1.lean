@@ -5,11 +5,10 @@ Scott R. Shannon's permutation conjecture for A384275.
 The general greedy-sequence and finite-prefix lemmas are adapted from the
 repository's proof of A353989. The recurrence argument is in the spirit of
 Lagarias, Rains and Sloane, The EKG Sequence, §2. Here every even candidate
-already shares a factor with the old term 2. If all recurrent prime divisors
-are excluded, the bound supplied by the unused candidate 2p forces two
-successive terms to equal p.
+already shares a factor with the old term 2. A prime common to two successive terms forces its double to occur somewhere.
 -/
 
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/9e096ab827687dff226d1204b8c3923a6eaf1fa3/proofs/oeis-a384275.R1.H1.lean (via LTS Wiki, @fundedkaizen)
 namespace ShannonPermutation
 open OMA.S_oeis_a384275
 
@@ -28,17 +27,6 @@ private lemma value_zero : value 0 = 4 := rfl
 
 private lemma value_succ (k : ℕ) : value (k + 1) = next (terms k) := rfl
 
-private lemma bounded_list (l : List ℕ) : ∃ B, ∀ x ∈ l, x ≤ B := by
-  induction l with
-  | nil => exact ⟨0, by simp⟩
-  | cons a l ih =>
-      obtain ⟨B, hB⟩ := ih
-      refine ⟨max a B, ?_⟩
-      intro x hx
-      rcases List.mem_cons.mp hx with rfl | hx
-      · exact le_max_left _ _
-      · exact (hB x hx).trans (le_max_right _ _)
-
 private lemma two_old (k : ℕ) : 2 ∈ (terms k).tail := by
   induction k with
   | zero => decide
@@ -54,13 +42,13 @@ private lemma even_old {m : ℕ} (hm : 0 < m) (he : 2 ∣ m) (k : ℕ) : Old k m
 private lemma step_spec (k : ℕ) (hk : 1 < value k) :
     0 < value (k + 1) ∧ value (k + 1) ∉ terms k ∧
       1 < (value (k + 1)).gcd (value k) ∧ Old k (value (k + 1)) := by
-  obtain ⟨B,hB⟩ := bounded_list (terms k)
+  let B := (terms k).sum
   let m := 2 * value k * (B+1)
   have hl : B+1 ≤ m := Nat.le_mul_of_pos_left _ (by omega)
   have h2 : 2 ∣ m := dvd_mul_of_dvd_left (dvd_mul_right 2 _) _
   have hv : value k ∣ m := dvd_mul_of_dvd_left (dvd_mul_left _ _) _
   apply Nat.sInf_mem (s := {x : ℕ | 0 < x ∧ x ∉ terms k ∧ 1 < x.gcd (value k) ∧ Old k x})
-  exact ⟨m, by omega, fun hf => (by have := hB _ hf; omega),
+  exact ⟨m, by omega, fun hf => (by have := List.le_sum_of_mem hf; unfold B at *; omega),
     gcd_gt_one hk hv dvd_rfl (by omega), even_old (by omega) h2 k⟩
 
 private lemma value_gt_one (k : ℕ) : 1 < value k := by
@@ -99,17 +87,11 @@ private lemma mem_terms {k x : ℕ} :
           · exact Or.inl (heq ▸ h)
 
 private lemma value_injective : Function.Injective value := by
-  have distinct {i j : ℕ} (hij : i < j) : value i ≠ value j := by
-    cases j with
-    | zero => omega
-    | succ j =>
-        intro he
-        exact (step j).1 (mem_terms.mpr (Or.inr ⟨i, by omega, he.symm⟩))
-  intro i j h
-  rcases lt_trichotomy i j with hij | hij | hij
-  · exact False.elim (distinct hij h)
-  · exact hij
-  · exact False.elim (distinct hij h.symm)
+  apply Function.Injective.of_lt_imp_ne
+  intro i j h e
+  cases j with
+  | zero => omega
+  | succ j => exact (step j).1 (mem_terms.mpr (Or.inr ⟨i, by omega, e.symm⟩))
 
 private lemma eventually_gt (B : ℕ) : ∃ N, ∀ k ≥ N, B < value k := by
   have hfin : (value ⁻¹' Set.Iic B).Finite :=
@@ -146,32 +128,10 @@ private lemma visited_of_often {p m : ℕ} (hp : 1 < p) (hm : 2 < m)
 private lemma often_of_large_visited {P : ℕ → Prop}
     (h : ∀ B, ∃ x > B, P x ∧ Visited x) : Often P := by
   intro N
-  obtain ⟨B, hB⟩ := bounded_list (terms N)
-  obtain ⟨x, hx, hPx, k, rfl⟩ := h B
+  obtain ⟨x, hx, hPx, k, rfl⟩ := h (terms N).sum
   refine ⟨k, ?_, hPx⟩
   by_contra! hlt
-  exact (not_le_of_gt hx) (hB _ (mem_terms.mpr (Or.inr ⟨k, hlt.le, rfl⟩)))
-
-private lemma not_often {P : ℕ → Prop} (h : ¬ Often P) :
-    ∃ N, ∀ k ≥ N, ¬ P (value k) := by
-  unfold Often at h
-  push Not at h
-  exact h
-
-private lemma uniform_late {P : ℕ → ℕ → Prop}
-    (h : ∀ b, ∃ N, ∀ k ≥ N, P b k) (B : ℕ) :
-    ∃ N, ∀ k ≥ N, ∀ b ≤ B, P b k := by
-  induction B with
-  | zero =>
-      obtain ⟨N, hN⟩ := h 0
-      exact ⟨N, fun k hk b hb => (Nat.eq_zero_of_le_zero hb).symm ▸ hN k hk⟩
-  | succ B ih =>
-      obtain ⟨M, hM⟩ := ih
-      obtain ⟨N, hN⟩ := h (B + 1)
-      refine ⟨max M N, fun k hk b hb => ?_⟩
-      obtain hlt | rfl := lt_or_eq_of_le hb
-      · exact hM k ((le_max_left _ _).trans hk) b (by omega)
-      · exact hN k ((le_max_right _ _).trans hk)
+  exact (not_le_of_gt hx) (List.le_sum_of_mem (mem_terms.mpr (Or.inr ⟨k, hlt.le, rfl⟩)))
 
 private lemma large_joint (p B : ℕ) (hp : 1 < p) :
     ∃ x, B < x ∧ 2 < x ∧ 2 ∣ x ∧ p ∣ x := by
@@ -179,13 +139,6 @@ private lemma large_joint (p B : ℕ) (hp : 1 < p) :
   have h : B+3 ≤ x := Nat.le_mul_of_pos_left _ (by omega)
   exact ⟨x, by omega, by omega, dvd_mul_of_dvd_left (dvd_mul_right 2 _) _,
     dvd_mul_of_dvd_left (dvd_mul_left p _) _⟩
-
-private lemma even_often_of_prime {p : ℕ} (hp : 1 < p) (ho : Often (fun y => p ∣ y)) :
-    Often (fun y => 2 ∣ y) := by
-  apply often_of_large_visited
-  intro B
-  obtain ⟨x,hx,hx2,he,hp'⟩ := large_joint p B hp
-  exact ⟨x,hx,he,visited_of_often hp hx2 ho hp' ⟨0, fun k _ => even_old (by omega) he k⟩⟩
 
 private lemma small_multiple {p x : ℕ} (_hp : 0 < p) (hx : 0 < x)
     (hd : p ∣ x) (hle : x ≤ 2*p) (hne : x ≠ 2*p) : x = p := by
@@ -196,27 +149,11 @@ private lemma small_multiple {p x : ℕ} (_hp : 0 < p) (hx : 0 < x)
     omega
   interval_cases c <;> simp_all
 
-private lemma even_often : Often (fun y => 2 ∣ y) := by
-  classical
-  by_contra he
-  have hbound : ∃ B, ∀ x > B, 2 ∣ x → ¬ Visited x := by
-    by_contra! h
-    exact he (often_of_large_visited (fun B => by
-      obtain ⟨x,hx,hev,hv⟩ := h B
-      exact ⟨x,hx,hev,hv⟩))
-  obtain ⟨B,hB⟩ := hbound
-  have late (p : ℕ) : ∃ N, ∀ k ≥ N, p.Prime → ¬ p ∣ value k := by
-    by_cases hp : p.Prime
-    · obtain ⟨N,hN⟩ := not_often (fun ho => he (even_often_of_prime hp.one_lt ho))
-      exact ⟨N, fun k hk _ => hN k hk⟩
-    · exact ⟨0, fun _ _ h => False.elim (hp h)⟩
-  obtain ⟨k,hk⟩ := uniform_late late B
-  obtain ⟨p,hp,hp1,hp0⟩ := shared_prime (step k).2.1
-  have hbig : B < p := by
-    by_contra! h
-    exact hk k le_rfl p h hp hp0
+-- If 2*p never occurs, it caps the next two multiples so both would equal p.
+private lemma double_seen {k p : ℕ} (hp : p.Prime) (hp0 : p ∣ value k)
+    (hp1 : p ∣ value (k+1)) : Visited (2*p) := by
+  by_contra hf
   have hp2 := hp.one_lt
-  have hf : ¬ Visited (2*p) := hB _ (by omega) (dvd_mul_right 2 p)
   have small (j : ℕ) (hj : p ∣ value j) (hj' : p ∣ value (j+1)) :
       value (j+1) = p := by
     have hpos := value_gt_one (j+1)
@@ -231,6 +168,27 @@ private lemma even_often : Often (fun y => 2 ∣ y) := by
   have h2 := small (k+1) hp1 (heq ▸ hq2)
   have hi := value_injective (h1.trans h2.symm)
   omega
+
+-- One late pair suffices. Its shared prime has a visited double, and hence
+-- is bounded if all even values are bounded. Try a larger even multiple.
+private lemma even_often : Often (fun y => 2 ∣ y) := by
+  apply often_of_large_visited
+  intro B
+  obtain ⟨k,hk⟩ := eventually_gt (2*B*(B+1))
+  obtain ⟨p,hp,hd,hprev⟩ := shared_prime (step k).2.1
+  by_cases h : B < 2*p
+  · exact ⟨2*p,h,dvd_mul_right 2 _,double_seen hp hprev hd⟩
+  let m := 2*p*(B+1)
+  have big : B < m := Nat.le_mul_of_pos_left _ (by have := hp.pos; omega)
+  have le : m ≤ 2*B*(B+1) := Nat.mul_le_mul_right _ (by omega)
+  have ev : 2 ∣ m := dvd_mul_of_dvd_left (dvd_mul_right 2 p) _
+  refine ⟨m,big,ev,?_⟩
+  by_contra miss
+  have pm : p ∣ m := dvd_mul_of_dvd_left (dvd_mul_left p 2) _
+  have pos := hp.two_le
+  apply (hk (k+1) (by omega)).not_ge
+  exact (greedy (by omega) (missing_fresh (by omega) miss k)
+    (gcd_gt_one hp.one_lt pm hprev (by omega)) (even_old (by omega) ev k)).trans le
 
 private lemma all_visited {m : ℕ} (hm : 2 < m) : Visited m := by
   obtain ⟨p,hp,hpm⟩ := Nat.exists_prime_and_dvd (by omega : m ≠ 1)

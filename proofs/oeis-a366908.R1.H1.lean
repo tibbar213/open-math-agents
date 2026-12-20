@@ -2,237 +2,103 @@ import OMAReductions.R_oeis_a366908_R1
 
 -- Source: https://github.com/lefttosolve2/open-math-agents/blob/0b255468236cc12885629528c3dc5ada1aa75e68/statements/oeis-a366908.lean (via LTS Wiki)
 -- Credit: Sudharsan Rajendiran (sequence and parent statement).
-namespace OMA.P_a366908
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/9e096ab827687dff226d1204b8c3923a6eaf1fa3/proofs/oeis-a366908.R1.H1.lean (via LTS Wiki, @1-13rm0d)
 open OMA.S_oeis_a366908
 
-private def Candidate (n : ℕ) (l : List ℕ) (m : ℕ) : Prop :=
-  0 < m ∧ m ∉ l ∧ m ≠ n ∧ 1 < Nat.gcd m n ∧ Nat.gcd m (l.headD 0) = 1 ∧
-    ¬ (n+1).primeFactors ⊆ m.primeFactors
+private def choices (n : ℕ) (l : List ℕ) : Set ℕ :=
+  {m | 0 < m ∧ m ∉ l ∧ m ≠ n ∧ 1 < Nat.gcd m n ∧ Nat.gcd m (l.headD 0) = 1 ∧
+    ¬ (n+1).primeFactors ⊆ m.primeFactors}
 
-private lemma member_le_sum {v : ℕ} {l : List ℕ} (h : v ∈ l) : v ≤ l.sum := by
-  induction l with
-  | nil => simp at h
-  | cons x t ih =>
-    rcases List.mem_cons.mp h with rfl | h
-    · simp
-    · have := ih h
-      simp only [List.sum_cons]
-      omega
-
-private lemma not_successor {p n : ℕ} (hp : p.Prime) (h : p ∣ n) : ¬ p ∣ n+1 := by
-  intro hs
-  have h1 : p ∣ 1 := by simpa using Nat.dvd_sub hs h
-  exact hp.ne_one (Nat.dvd_one.mp h1)
-
-private lemma gcd_gt_one {p m n : ℕ} (hp : p.Prime) (hm : p ∣ m)
-    (hn : p ∣ n) (hn0 : 0 < n) : 1 < Nat.gcd m n := by
-  have hg := Nat.gcd_pos_of_pos_right m hn0
-  have hd := Nat.dvd_gcd hm hn
-  have hne : Nat.gcd m n ≠ 1 := by
-    intro he
-    rw [he] at hd
-    exact hp.ne_one (Nat.dvd_one.mp hd)
-  omega
-
-private lemma candidates_nonempty (n : ℕ) (l : List ℕ) (hn : 2 ≤ n)
-    (hl : 0 < l.headD 0) (missing : ¬ n.primeFactors ⊆ (l.headD 0).primeFactors) :
-    {m | Candidate n l m}.Nonempty := by
-  classical
-  have hex : ∃ q ∈ n.primeFactors, q ∉ (l.headD 0).primeFactors := by
-    by_contra h
-    apply missing
-    intro q hq
-    by_contra hnq
-    exact h ⟨q, hq, hnq⟩
-  obtain ⟨q, hqn, hqout⟩ := hex
-  obtain ⟨hq, hqd, _⟩ := Nat.mem_primeFactors.mp hqn
-  have hqnot : ¬ q ∣ l.headD 0 := by
-    intro hd
-    exact hqout (Nat.mem_primeFactors.mpr ⟨hq, hd, hl.ne'⟩)
-  obtain ⟨r, hr, hrd⟩ := Nat.exists_prime_and_dvd (show n+1 ≠ 1 by omega)
-  have hrle : r ≤ n+1 := Nat.le_of_dvd (by omega) hrd
-  obtain ⟨s, hs, hsp⟩ := Nat.exists_infinite_primes (n+2+l.headD 0+l.sum)
-  have hsn : n < s := by omega
-  have hsl : l.sum < s := by omega
-  have hsh : l.headD 0 < s := by omega
-  have hsnot : ¬ s ∣ l.headD 0 := by
-    intro hd
-    have := Nat.le_of_dvd hl hd
-    omega
-  have hprod : s ≤ q*s := by have := hq.two_le; nlinarith
-  refine ⟨q*s, Nat.mul_pos hq.pos hsp.pos, ?_, ?_, ?_, ?_, ?_⟩
-  · intro hm
-    have := member_le_sum hm
-    omega
-  · omega
-  · exact gcd_gt_one hq (dvd_mul_right q s) hqd (by omega)
-  · exact (hq.coprime_iff_not_dvd.mpr hqnot).mul_left
-      (hsp.coprime_iff_not_dvd.mpr hsnot)
+-- A prime divisor of the index absent from the preceding term is enough.
+-- Every unused positive power of this prime, except the index itself, is legal.
+private lemma power {n p e : ℕ} {l : List ℕ} (hp : p.Prime) (hd : p ∣ n) (hn : 0 < n)
+    (prev : ¬ p ∣ l.headD 0) (he : e ≠ 0) (fresh : p^e ∉ l) (ne : p^e ≠ n) :
+    p^e ∈ choices n l := by
+  refine ⟨pow_pos hp.pos _, fresh, ne, ?_, (hp.coprime_iff_not_dvd.mpr prev).pow_left e, ?_⟩
+  · exact hp.one_lt.trans_le (Nat.le_of_dvd (Nat.gcd_pos_of_pos_right _ hn)
+      (Nat.dvd_gcd (dvd_pow_self p he) hd))
   · intro sub
-    have hrm := sub (Nat.mem_primeFactors.mpr ⟨hr, hrd, by omega⟩)
-    have hd := (Nat.mem_primeFactors.mp hrm).2.1
-    rcases hr.dvd_mul.mp hd with h | h
-    · have he : r = q := ((Nat.dvd_prime hq).mp h).resolve_left hr.ne_one
-      subst r
-      exact not_successor hq hqd hrd
-    · have he : r = s := ((Nat.dvd_prime hsp).mp h).resolve_left hr.ne_one
-      omega
-
-private lemma chosen_spec (n : ℕ) (l : List ℕ) (hn : 2 ≤ n)
-    (hl : 0 < l.headD 0) (missing : ¬ n.primeFactors ⊆ (l.headD 0).primeFactors) :
-    Candidate n l (next n l) := by
-  have h := Nat.sInf_mem (candidates_nonempty n l hn hl missing)
-  simpa only [Set.mem_setOf_eq, Candidate, next] using h
-
-private lemma invariant (k : ℕ) : 0 < (terms k).headD 0 ∧
-    ¬ (k+2).primeFactors ⊆ ((terms k).headD 0).primeFactors := by
-  induction k with
-  | zero =>
-    refine ⟨by decide, ?_⟩
-    intro h
-    have hmem : 2 ∈ (2 : ℕ).primeFactors :=
-      Nat.mem_primeFactors.mpr ⟨by norm_num, dvd_rfl, by norm_num⟩
-    have hbad : 2 ∈ ((terms 0).headD 0).primeFactors := h hmem
-    norm_num [terms] at hbad
-  | succ k ih =>
-    have hc := chosen_spec (k+2) (terms k) (by omega) ih.1 ih.2
-    exact ⟨hc.1, hc.2.2.2.2.2⟩
-
-private lemma step_value (k : ℕ) : a (k+2) = next (k+2) (terms k) := by
-  simp [a, terms]
-
-private lemma term_pos (i : ℕ) (_hi : 1 ≤ i) : 0 < a i := by
-  exact (invariant (i-1)).1
-
-private lemma term_lookahead (i : ℕ) (_hi : 1 ≤ i) :
-    ¬ (i+1).primeFactors ⊆ (a i).primeFactors := by
-  simpa only [show i-1+2=i+1 by omega, a] using (invariant (i-1)).2
-
-private lemma history {k v : ℕ} (hv : v ∈ terms k) :
-    ∃ i, 1 ≤ i ∧ i ≤ k+1 ∧ a i = v := by
-  induction k with
-  | zero =>
-    have he : v=1 := by simpa [terms] using hv
-    exact ⟨1, le_rfl, le_rfl, he.symm⟩
-  | succ k ih =>
-    change v ∈ next (k+2) (terms k) :: terms k at hv
-    rcases List.mem_cons.mp hv with h | h
-    · exact ⟨k+2, by omega, by omega, (step_value k).trans h.symm⟩
-    · obtain ⟨i, hi, hib, he⟩ := ih h
-      exact ⟨i, hi, by omega, he⟩
-
-private lemma in_history {i k : ℕ} (hi : 1 ≤ i) (hik : i ≤ k+1) : a i ∈ terms k := by
-  induction k with
-  | zero =>
-    have he : i=1 := by omega
-    subst i
-    simp [a, terms]
-  | succ k ih =>
-    change a i ∈ next (k+2) (terms k) :: terms k
-    by_cases he : i=k+2
-    · subst i
-      exact List.mem_cons.mpr (Or.inl (step_value k))
-    · exact List.mem_cons.mpr (Or.inr (ih (by omega)))
-
-private lemma positive_inj {i j : ℕ} (hi : 1 ≤ i) (hj : 1 ≤ j)
-    (he : a i = a j) : i=j := by
-  suffices h : ∀ i j : ℕ, 1 ≤ i → i < j → a i ≠ a j by
-    rcases lt_trichotomy i j with hlt | hEq | hlt
-    · exact (h i j hi hlt he).elim
-    · exact hEq
-    · exact (h j i hj hlt he.symm).elim
-  intro i j hi hij hEq
-  have hj2 : 2 ≤ j := by omega
-  have hjk : j-2+2=j := by omega
-  have old := in_history (k:=j-2) hi (by omega)
-  have hc := chosen_spec j (terms (j-2)) hj2
-    (invariant (j-2)).1 (by simpa only [hjk] using (invariant (j-2)).2)
-  apply hc.2.1
-  have e : a j = next j (terms (j-2)) := by
-    simpa only [hjk] using step_value (j-2)
-  rwa [hEq, e] at old
-
-private lemma prime_of_dvd_power {p q e : ℕ} (hp : p.Prime) (hq : q.Prime)
-    (hd : q ∣ p^e) : q=p :=
-  ((Nat.dvd_prime hp).mp (hq.dvd_of_dvd_pow hd)).resolve_left hq.ne_one
-
-private lemma power_candidate {p e j : ℕ} (hp : p.Prime) (he : 1 ≤ e)
-    (hej : e < j) (missing : ∀ i, 1 ≤ i → a i ≠ p^e) :
-    Candidate (p^j) (terms (p^j-2)) (p^e) := by
-  have hn : 2 ≤ p^j := by
-    have hpow : p ≤ p^j := by
-      simpa using Nat.pow_le_pow_right hp.pos (show 1 ≤ j by omega)
-    exact le_trans hp.two_le hpow
-  have hpd : p ∣ p^j := dvd_pow_self p (by omega)
-  have hprev : ¬ p ∣ a (p^j-1) := by
-    intro hd
-    apply term_lookahead (p^j-1) (by omega)
-    intro q hq
-    have hindex : p^j - 1 + 1 = p^j := Nat.sub_add_cancel (by omega)
-    have hq' : q ∈ (p^j).primeFactors := by simpa only [hindex] using hq
-    obtain ⟨hqp, hqd, _⟩ := Nat.mem_primeFactors.mp hq'
-    have eq := prime_of_dvd_power hp hqp hqd
+    obtain ⟨q,hq⟩ := Nat.nonempty_primeFactors.mpr (by omega : 1 < n+1)
+    have h := sub hq
+    rw [Nat.primeFactors_prime_pow he hp, Finset.mem_singleton] at h
     subst q
-    exact Nat.mem_primeFactors.mpr ⟨hp, hd, (term_pos _ (by omega)).ne'⟩
-  have hpn : p^e < p^j := (pow_right_strictMono₀ hp.one_lt) hej
-  refine ⟨pow_pos hp.pos e, ?_, ne_of_lt hpn, ?_, ?_, ?_⟩
-  · intro hm
-    obtain ⟨i, hi, _, hv⟩ := history hm
-    exact missing i hi hv
-  · exact gcd_gt_one hp (dvd_pow_self p (by omega)) hpd (by omega)
-  · have hc := (hp.coprime_iff_not_dvd.mpr hprev).pow_left e
-    change Nat.gcd (p^e) (a (p^j-1)) = 1
-    exact hc
-  · intro sub
-    obtain ⟨q, hq, hd⟩ := Nat.exists_prime_and_dvd (show p^j+1 ≠ 1 by omega)
-    have hqm := sub (Nat.mem_primeFactors.mpr ⟨hq, hd, by omega⟩)
-    have eq := prime_of_dvd_power hp hq (Nat.mem_primeFactors.mp hqm).2.1
-    subst q
-    exact not_successor hp hpd hd
+    exact hp.not_dvd_one ((Nat.dvd_add_right hd).mp (Nat.dvd_of_mem_primeFactors hq))
 
-private lemma powers_occur (p e : ℕ) (hp : p.Prime) (he : 1 ≤ e) :
-    ∃ i, 1 ≤ i ∧ a i = p^e := by
-  classical
-  by_contra hnone
-  have missing : ∀ i, 1 ≤ i → a i ≠ p^e := by
-    intro i hi h
-    exact hnone ⟨i, hi, h⟩
-  let f : ℕ → ℕ := fun k => a (p^(e+1+k))
-  have bound (k : ℕ) : f k ≤ p^e := by
-    have hc := power_candidate hp he (show e<e+1+k by omega) missing
-    have hle : next (p^(e+1+k)) (terms (p^(e+1+k)-2)) ≤ p^e := by
-      change sInf {v | Candidate (p^(e+1+k)) (terms (p^(e+1+k)-2)) v} ≤ p^e
-      exact Nat.sInf_le hc
-    have hn : 2 ≤ p^(e+1+k) := by
-      have hpow : p ≤ p^(e+1+k) := by
-        simpa using Nat.pow_le_pow_right hp.pos (show 1 ≤ e+1+k by omega)
-      exact le_trans hp.two_le hpow
-    have hs : a (p^(e+1+k)) =
-        next (p^(e+1+k)) (terms (p^(e+1+k)-2)) := by
-      simpa only [show p^(e+1+k)-2+2=p^(e+1+k) by omega] using
-        step_value (p^(e+1+k)-2)
-    change a (p^(e+1+k)) ≤ p^e
-    rw [hs]
-    exact hle
-  have inj : Function.Injective f := by
-    intro i j hij
-    have h := positive_inj
-      (show 1 ≤ p^(e+1+i) by have := pow_pos hp.pos (e+1+i); omega)
-      (show 1 ≤ p^(e+1+j) by have := pow_pos hp.pos (e+1+j); omega) hij
-    have := Nat.pow_right_injective hp.two_le h
+private lemma legal (k : ℕ) : (terms (k+1)).headD 0 ∈ choices (k+2) (terms k) := by
+  induction k using Nat.strong_induction_on with
+  | h k ih =>
+    have inv : 0 < (terms k).headD 0 ∧ ¬ (k+2).primeFactors ⊆ ((terms k).headD 0).primeFactors := by
+      cases k with
+      | zero => simp [terms, Nat.prime_two.primeFactors]
+      | succ j =>
+        have h := ih j (by omega)
+        exact ⟨h.1,h.2.2.2.2.2⟩
+    obtain ⟨p,hp,miss⟩ := Finset.not_subset.mp inv.2
+    obtain ⟨prime,hd,_⟩ := Nat.mem_primeFactors.mp hp
+    have absent : ¬ p ∣ (terms k).headD 0 := fun h =>
+      miss (Nat.mem_primeFactors.mpr ⟨prime,h,inv.1.ne'⟩)
+    let e := (terms k).sum + k + 3
+    have big : e < p^e := Nat.lt_pow_self prime.one_lt
+    apply Nat.sInf_mem
+    refine ⟨p^e, power prime hd (by omega) absent (by unfold e; omega) ?_ (by unfold e at *; omega)⟩
+    intro mem
+    have := List.le_sum_of_mem mem
+    unfold e at *
     omega
-  have sub : (Finset.range (p^e+2)).image f ⊆ Finset.range (p^e+1) := by
-    intro v hv
-    obtain ⟨k, _, rfl⟩ := Finset.mem_image.mp hv
-    exact Finset.mem_range.mpr (by have := bound k; omega)
-  have card := Finset.card_le_card sub
-  rw [Finset.card_image_of_injective _ inj, Finset.card_range, Finset.card_range] at card
-  omega
 
-end OMA.P_a366908
+private noncomputable def b (k : ℕ) := (terms k).headD 0
+
+private lemma read_b (k : ℕ) : a (k+1) = b k := by simp [a,b]
+
+private lemma history (k m : ℕ) : m ∈ terms k ↔ ∃ i ≤ k, b i = m := by
+  induction k with
+  | zero => simp [b,terms,eq_comm]
+  | succ k ih =>
+    change m ∈ b (k+1) :: terms k ↔ _
+    rw [List.mem_cons, ih]
+    constructor
+    · rintro (rfl | ⟨i,h,e⟩)
+      · exact ⟨k+1,le_rfl,rfl⟩
+      · exact ⟨i,by omega,e⟩
+    · rintro ⟨i,h,e⟩
+      rcases lt_or_eq_of_le h with hi | rfl
+      · exact Or.inr ⟨i,by omega,e⟩
+      · exact Or.inl e.symm
+
+private lemma inj : Function.Injective b := by
+  apply Function.Injective.of_lt_imp_ne
+  intro i j h e
+  cases j with
+  | zero => omega
+  | succ j => exact (legal j).2.1 ((history j _).mpr ⟨i,by omega,e⟩)
 
 theorem OMA.solution : OMA.R_oeis_a366908_R1.H1 := by
-  refine ⟨fun n hn => OMA.P_a366908.term_pos n hn, ?_, ?_⟩
-  · intro i hi j hj h
-    exact OMA.P_a366908.positive_inj hi hj h
-  · exact OMA.P_a366908.powers_occur
+  refine ⟨?_, ?_, ?_⟩
+  · rintro (_ | k) hk
+    · omega
+    rw [read_b]
+    cases k with
+    | zero => decide
+    | succ k => exact (legal k).1
+  · rintro (_ | i) hi (_ | j) hj e <;> simp_all [read_b, inj.eq_iff]
+  intro p e hp he
+  by_contra miss
+  obtain ⟨B,hB⟩ := ((Set.finite_le_nat (p^e)).preimage inj.injOn).bddAbove
+  -- At a single sufficiently late index p^j, lookahead forces the missing prime to be p.
+  let j := B + p^e + 4
+  have big : B+p^e+4 < p^j := Nat.lt_pow_self hp.one_lt
+  obtain ⟨k,hk⟩ : ∃ k, k+3 = p^j := ⟨p^j-3,by omega⟩
+  have last := legal k
+  have sub := last.2.2.2.2.2
+  rw [show k+2+1 = p^j from hk, Nat.primeFactors_prime_pow (by unfold j; omega) hp,
+    Finset.singleton_subset_iff] at sub
+  have prev : ¬ p ∣ (terms (k+1)).headD 0 := fun h =>
+    sub (Nat.mem_primeFactors.mpr ⟨hp,h,last.1.ne'⟩)
+  have hd : p ∣ k+3 := hk.symm ▸ dvd_pow_self p (by unfold j; omega : j ≠ 0)
+  have fresh : p^e ∉ terms (k+1) := by
+    intro h
+    obtain ⟨i,_,eq⟩ := (history _ _).mp h
+    exact miss ⟨i+1,by omega,(read_b i).trans eq⟩
+  have bound : b (k+2) ≤ p^e := Nat.sInf_le (power hp hd (by omega) prev (by omega) fresh (by omega))
+  have : k+2 ≤ B := hB bound
+  omega
