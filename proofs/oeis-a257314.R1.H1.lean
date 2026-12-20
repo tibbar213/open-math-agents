@@ -1,112 +1,68 @@
 import OMAReductions.R_oeis_a257314_R1
 
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e9811475aebb6c9fd5feca5ca3515844e1ac8ab0/proofs/oeis-a257314.R1.H1.lean (via LTS Wiki, @KOTATOYADA)
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e9811475aebb6c9fd5feca5ca3515844e1ac8ab0/proofs/oeis-a257313.R1.H1.lean (via LTS Wiki, Dirichlet with the entire odd modulus)
 open OMA.S_oeis_a257314
 
-private def candidates (k : ℕ) : Set ℕ :=
-  {m | (m - 16).Prime ∧ m ∉ f k ∧ 1 < Nat.gcd m ((f k).headD 0)}
+private lemma head_eq (k : ℕ) : a (k+2) = (f k).headD 0 := by simp [a]
 
-private theorem next_state (k : ℕ) : f (k + 1) = sInf (candidates k) :: f k := rfl
-
-private theorem candidates_nonempty (k : ℕ) (hb : 19 ≤ (f k).headD 0)
-    (hp : ((f k).headD 0 - 16).Prime) : (candidates k).Nonempty := by
-  let x := (f k).headD 0
-  change 19 ≤ x at hb
-  change (x - 16).Prime at hp
-  have hx : x % 2 = 1 := by
-    have hh := Nat.odd_iff.mp (hp.odd_of_ne_two (by omega))
-    omega
-  obtain ⟨q, hq, hqx⟩ := Nat.exists_prime_and_dvd (show x ≠ 1 by omega)
-  have hq2 : q ≠ 2 := by
-    rintro rfl
-    exact (by omega : x % 2 ≠ 0) (Nat.mod_eq_zero_of_dvd hqx)
-  have hn16 : ¬ q ∣ 16 := by
-    intro hd
-    have htwo := hq.dvd_of_dvd_pow (show q ∣ (2 : ℕ) ^ 4 from hd)
-    exact hq2 (Nat.prime_dvd_prime_iff_eq hq Nat.prime_two |>.mp htwo)
-  let r := q - 16 % q
-  have hr0 : 0 < r := by
-    have := Nat.mod_lt 16 hq.pos
-    omega
-  have hrq : r < q := by
-    have hmod : 16 % q ≠ 0 := fun hh => hn16 (Nat.dvd_of_mod_eq_zero hh)
-    dsimp [r]
-    omega
-  have hcop : r.Coprime q :=
-    ((hq.coprime_iff_not_dvd).mpr (fun hh => (not_le_of_gt hrq) (Nat.le_of_dvd hr0 hh))).symm
-  obtain ⟨p, hlarge, hprime, hprogression⟩ :=
-    Nat.forall_exists_prime_gt_and_modEq (f k).sum hq.ne_zero hcop
-  have hsum : q ∣ r + 16 := by
-    refine ⟨16 / q + 1, ?_⟩
-    rw [Nat.mul_add, Nat.mul_one]
-    have hf := Nat.mod_add_div 16 q
-    dsimp [r] at *
-    omega
-  have hqd : q ∣ p + 16 := Nat.modEq_zero_iff_dvd.mp
-    ((hprogression.add_right 16).trans (Nat.modEq_zero_iff_dvd.mpr hsum))
-  refine ⟨p + 16, ?_, ?_, ?_⟩
-  · simpa using hprime
-  · intro hm
-    have := List.le_sum_of_mem hm
-    omega
-  · exact (Nat.Prime.one_lt hq).trans_le
-      (Nat.le_of_dvd (Nat.gcd_pos_of_pos_left _ (by omega)) (Nat.dvd_gcd hqd hqx))
-
-private theorem state (k : ℕ) :
-    19 ≤ (f k).headD 0 ∧ ((f k).headD 0 - 16).Prime ∧ 18 ∈ f k := by
+private lemma seen (k i : ℕ) (hi : 1 ≤ i) (hk : i ≤ k+2) : a i ∈ f k := by
   induction k with
-  | zero => decide
+  | zero => interval_cases i <;> decide
   | succ k ih =>
-    have hc := Nat.sInf_mem (candidates_nonempty k ih.1 ih.2.1)
-    change (sInf (candidates k) - 16).Prime ∧
-      sInf (candidates k) ∉ f k ∧ _ at hc
-    have hne : sInf (candidates k) ≠ 18 := fun he => hc.2.1 (he.symm ▸ ih.2.2)
-    have hge : 19 ≤ sInf (candidates k) := by have := hc.1.two_le; omega
-    rw [next_state]
-    exact ⟨hge, hc.1, List.mem_cons_of_mem _ ih.2.2⟩
+    by_cases h : i = k+3
+    · rw [h, head_eq (k+1), f]
+      simp
+    rw [f]
+    exact List.mem_cons_of_mem _ (ih (by omega))
 
-private theorem head_mem (k : ℕ) : (f k).headD 0 ∈ f k := by
-  cases k with
-  | zero => simp [f]
-  | succ k => rw [next_state]; simp
-
-private theorem prior_mem {m j k : ℕ} (hj : j ≤ k) (hm : m ∈ f j) : m ∈ f k := by
-  induction k, hj using Nat.le_induction with
-  | base => exact hm
-  | succ k _ ih => rw [next_state]; exact List.mem_cons_of_mem _ ih
-
-private theorem head_ne {i j : ℕ} (hij : i < j) : (f i).headD 0 ≠ (f j).headD 0 := by
-  obtain ⟨k, rfl⟩ : ∃ k, j = k + 1 := ⟨j - 1, by omega⟩
-  have hs := state k
-  have hn := (Nat.sInf_mem (candidates_nonempty k hs.1 hs.2.1)).2.1
-  have hm := prior_mem (show i ≤ k by omega) (head_mem i)
-  rw [next_state]
-  intro he
-  change (f i).headD 0 = sInf (candidates k) at he
-  exact hn (he ▸ hm)
-
-private theorem a_prime (n : ℕ) (hn : 1 ≤ n) : (a n - 16).Prime := by
-  by_cases h : n = 1
-  · subst n
-    simpa [a] using Nat.prime_two
-  · simpa [a, h] using (state (n - 2)).2.1
-
-private theorem a_ne {i j : ℕ} (hi : 1 ≤ i) (hij : i < j) : a i ≠ a j := by
-  have hj : j ≠ 1 := by omega
-  by_cases h : i = 1
-  · have hb := (state (j - 2)).1
-    simp only [a, if_pos h, if_neg hj]
-    omega
-  · simpa [a, h, hj] using head_ne (show i - 2 < j - 2 by omega)
+-- A prime congruent to -16 modulo the previous term yields a fresh multiple.
+private lemma legal (k : ℕ) : (a (k+2)-16).Prime ∧ ∀ i, 1 ≤ i → i < k+2 → a i ≠ a (k+2) := by
+  induction k with
+  | zero =>
+    refine ⟨by decide, ?_⟩
+    intro i hi hj
+    interval_cases i
+    decide
+  | succ k ih =>
+    let x := a (k+2)
+    have hp : (x-16).Prime := ih.1
+    have h18 : x ≠ 18 := (ih.2 1 (by decide) (by omega)).symm
+    have hx := hp.two_le
+    have odd : Odd x := Nat.odd_iff.mpr (by
+      have := Nat.odd_iff.mp (hp.odd_of_ne_two (by omega))
+      omega)
+    have : NeZero x := ⟨by omega⟩
+    have unit : IsUnit (16 : ZMod x) := by
+      exact_mod_cast (ZMod.isUnit_iff_coprime 16 x).2 (odd.coprime_two_left.pow_left 4)
+    obtain ⟨p,gt,prime,res⟩ := Nat.forall_exists_prime_gt_and_eq_mod unit.neg (f k).sum
+    have hd : x ∣ p+16 := by rw [← ZMod.natCast_eq_zero_iff]; push_cast; rw [res]; ring
+    have mem : a (k+3) ∈ {m : ℕ | (m-16).Prime ∧ m ∉ f k ∧ 1 < m.gcd ((f k).headD 0)} := by
+      rw [head_eq (k+1)]
+      apply Nat.sInf_mem
+      refine ⟨p+16, by simpa using prime, ?_, ?_⟩
+      · intro h
+        have := List.le_sum_of_mem h
+        omega
+      · rw [← head_eq, Nat.gcd_eq_right hd]
+        omega
+    exact ⟨mem.1, fun i hi hj e => mem.2.1 (e ▸ seen k i hi (by omega))⟩
 
 theorem OMA.solution : OMA.R_oeis_a257314_R1.H1 := by
-  refine ⟨a_prime, ?_⟩
-  intro i hi j hj he
+  have prime (n : ℕ) (hn : 1 ≤ n) : (a n-16).Prime := by
+    match n with
+    | 1 => decide
+    | k+2 => exact (legal k).1
+  refine ⟨prime, ?_⟩
+  intro i hi j hj e
   change 1 ≤ i at hi
   change 1 ≤ j at hj
-  have hp := (a_prime i hi).two_le
-  have hq := (a_prime j hj).two_le
-  have heq : a i = a j := by dsimp only at he; omega
-  rcases lt_trichotomy i j with h | h | h
-  · exact False.elim (a_ne hi h heq)
-  · exact h
-  · exact False.elim (a_ne hj h heq.symm)
+  have eq : a i = a j := by
+    have := (prime i hi).two_le
+    have := (prime j hj).two_le
+    dsimp at e
+    omega
+  have sep (u v : ℕ) (hu : 1 ≤ u) (h : u < v) : a u ≠ a v := by
+    obtain ⟨k,rfl⟩ : ∃ k, v = k+2 := ⟨v-2, by omega⟩
+    exact (legal k).2 u hu h
+  exact le_antisymm (le_of_not_gt fun h => sep j i hj h eq.symm) (le_of_not_gt fun h => sep i j hi h eq)

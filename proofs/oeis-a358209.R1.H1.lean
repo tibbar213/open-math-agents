@@ -1,180 +1,96 @@
 import OMAReductions.R_oeis_a358209_R1
 
-namespace OMA.OeisA358209Proof
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/208b0d9a90c28f366f34ba43b557314416f6d2e7/proofs/oeis-a358209.R1.H1.lean (via LTS Wiki, @sashaMSU)
+open OMA.S_oeis_a358209 ArithmeticFunction Finset
 
-open OMA.S_oeis_a358209
+private noncomputable def entry : ℕ → ℕ
+  | 0 => 1
+  | 1 => 2
+  | k+2 => nextTerm (L k)
 
-private def divisorTotal (n : ℕ) : ℕ :=
-  ∑ k ∈ Finset.Icc 1 n, ArithmeticFunction.sigma 1 k
-
-private theorem total_gt_one {n : ℕ} (hn : 2 ≤ n) : 1 < divisorTotal n := by
-  have h : ArithmeticFunction.sigma 1 2 ≤ divisorTotal n :=
-    Finset.single_le_sum (s := Finset.Icc 1 n) (fun _ _ => Nat.zero_le _)
-      (Finset.mem_Icc.mpr ⟨by decide, hn⟩)
-  have htwo : ArithmeticFunction.sigma 1 2 = 3 := by
-    simpa using ArithmeticFunction.sigma_one_apply_prime_pow (i := 1) Nat.prime_two
-  rw [htwo] at h
-  exact lt_of_lt_of_le (by decide : 1 < 3) h
-
-private theorem total_succ (n : ℕ) :
-    divisorTotal (n + 1) = divisorTotal n + ArithmeticFunction.sigma 1 (n + 1) := by
-  have hi : Finset.Icc 1 (n + 1) = insert (n + 1) (Finset.Icc 1 n) := by
-    ext x
-    simp only [Finset.mem_Icc, Finset.mem_insert]
-    omega
-  unfold divisorTotal
-  rw [hi, Finset.sum_insert (by simp), Nat.add_comm]
-
-private theorem odd_sigma_two_pow (i : ℕ) : Odd (ArithmeticFunction.sigma 1 (2 ^ i)) := by
-  rw [ArithmeticFunction.sigma_one_apply_prime_pow Nat.prime_two, Nat.odd_iff]
-  induction i with
-  | zero => decide
-  | succ i ih =>
-    rw [Finset.sum_range_succ, Nat.add_mod, ih, pow_succ]
-    simp
-
-/-- The divisor total changes parity at every positive power of two. -/
-private theorem arbitrarily_large_even_total (M : ℕ) :
-    ∃ n, M ≤ n ∧ Even (divisorTotal n) := by
-  let N := 2 ^ (M + 1)
-  have hMN : M < N := by
-    dsimp [N]
-    exact (Nat.lt_succ_self M).trans (Nat.lt_pow_self (by decide))
-  by_cases h : Even (divisorTotal (N - 1))
-  · exact ⟨N - 1, by omega, h⟩
-  · have hstep := total_succ (N - 1)
-    rw [show N - 1 + 1 = N by omega] at hstep
-    have ho := odd_sigma_two_pow (M + 1)
-    refine ⟨N, hMN.le, ?_⟩
-    rw [hstep, Nat.even_iff]
-    rw [Nat.even_iff] at h
-    rw [Nat.odd_iff] at ho
-    change ArithmeticFunction.sigma 1 N % 2 = 1 at ho
-    omega
-
-private theorem length_terms (j : ℕ) : (L j).length = j + 2 := by
-  induction j with
+private lemma prefix_eq (k : ℕ) : L k = (List.range (k+2)).map entry := by
+  induction k with
   | zero => rfl
-  | succ j ih => simp [L, ih]
-
-private theorem valid_next (l : List ℕ) (hl : 2 ≤ l.length) :
-    0 < nextTerm l ∧ nextTerm l ∉ l ∧ 1 < Nat.gcd (nextTerm l) (divisorTotal l.length) := by
-  let s := divisorTotal l.length
-  have hs : 1 < s := total_gt_one hl
-  let x := s * (l.sum + 1)
-  have hlt : l.sum < x := by
-    have hprod := Nat.mul_le_mul_right (l.sum + 1) (show 1 ≤ s by omega)
-    simp only [one_mul] at hprod
-    exact (Nat.lt_succ_self _).trans_le hprod
-  have hg : s ≤ Nat.gcd x s :=
-    Nat.le_of_dvd (Nat.gcd_pos_of_pos_right x (by omega)) (Nat.dvd_gcd ⟨l.sum + 1, rfl⟩ (dvd_refl s))
-  have hne : {y : ℕ | 0 < y ∧ y ∉ l ∧ 1 < Nat.gcd y s}.Nonempty :=
-    ⟨x, Nat.zero_lt_of_lt hlt, fun h => hlt.not_ge (List.le_sum_of_mem h), hs.trans_le hg⟩
-  exact Nat.sInf_mem hne
-
-private theorem positives (j : ℕ) : ∀ x ∈ L j, 1 ≤ x := by
-  induction j with
-  | zero => simp [L]
-  | succ j ih =>
-    intro x hx
-    simp only [L, List.mem_append, List.mem_singleton] at hx
-    rcases hx with hx | rfl
-    · exact ih x hx
-    · exact (valid_next (L j) (by rw [length_terms]; omega)).1
-
-private theorem no_duplicates (j : ℕ) : (L j).Nodup := by
-  induction j with
-  | zero => decide
-  | succ j ih =>
-    have h := (valid_next (L j) (by rw [length_terms]; omega)).2.1
-    simp only [L, List.nodup_append, ih, List.nodup_singleton, List.mem_singleton,
-      forall_eq, true_and]
-    exact fun x hx he => h (he ▸ hx)
-
-private theorem stable_getD {m n i : ℕ} (hmn : m ≤ n) (hi : i < (L m).length) :
-    (L n).getD i 0 = (L m).getD i 0 := by
-  induction n with
-  | zero =>
-    have hm : m = 0 := by omega
-    subst m
+  | succ k ih =>
+    change L k ++ [entry (k+2)] = (List.range ((k+2)+1)).map entry
+    rw [List.range_succ, List.map_append, ← ih]
     rfl
-  | succ n ih =>
-    by_cases h : m ≤ n
-    · have hin : i < (L n).length := by simp only [length_terms] at hi ⊢; omega
-      rw [L, List.getD_append _ _ _ _ hin, ih h]
-    · have hm : m = n + 1 := by omega
-      subst m
-      rfl
 
-private theorem term_in_list {n j : ℕ} (hn : 1 ≤ n) (hj : n - 1 < (L j).length) :
-    a n = (L j).getD (n - 1) 0 := by
-  by_cases h : n ≤ j
-  · exact (stable_getD h (by rw [length_terms]; omega)).symm
-  · exact stable_getD (show j ≤ n by omega) hj
+private lemma read_entry (i : ℕ) : a (i+1) = entry i := by
+  simp [a, prefix_eq, List.getD_eq_getElem?_getD, Nat.lt_succ_of_le]
 
-private theorem a_positive {n : ℕ} (hn : 1 ≤ n) : 1 ≤ a n := by
-  have hi : n - 1 < (L n).length := by rw [length_terms]; omega
-  rw [a, List.getD_eq_getElem _ _ hi]
-  exact positives n _ (List.getElem_mem _)
+private def total (n : ℕ) := ∑ k ∈ Icc 1 n, sigma 1 k
 
-private theorem a_injective : Set.InjOn a {n : ℕ | 1 ≤ n} := by
-  intro i hi j hj eq
-  change 1 ≤ i at hi
-  change 1 ≤ j at hj
-  let k := max i j
-  have hik : i - 1 < (L k).length := by
-    rw [length_terms]
-    have : i ≤ k := le_max_left ..
+private lemma ok (k : ℕ) : 0 < entry (k+2) ∧ entry (k+2) ∉ L k := by
+  let n := (L k).length
+  have hn : 2 ≤ n := by simp [n,prefix_eq]
+  have ht : 1 < total n := by
+    have h : sigma 1 2 ≤ total n := single_le_sum (fun _ _ => Nat.zero_le _)
+      (mem_Icc.mpr ⟨by decide, hn⟩)
+    have h2 : sigma 1 2 = 3 := by simpa using sigma_one_apply_prime_pow (i := 1) Nat.prime_two
     omega
-  have hjk : j - 1 < (L k).length := by
-    rw [length_terms]
-    have : j ≤ k := le_max_right ..
-    omega
-  rw [term_in_list hi hik, term_in_list hj hjk, List.getD_eq_getElem _ _ hik,
-    List.getD_eq_getElem _ _ hjk] at eq
-  have he := (no_duplicates k).getElem_inj_iff.mp eq
-  omega
+  let m := total n * ((L k).sum+1)
+  have big : (L k).sum < m := Nat.le_mul_of_pos_left _ (by omega : 0 < total n)
+  have h : entry (k+2) ∈ {x | 0 < x ∧ x ∉ L k ∧ 1 < Nat.gcd x (total n)} := by
+    apply Nat.sInf_mem
+    refine ⟨m,by omega,fun h => big.not_ge (List.le_sum_of_mem h),?_⟩
+    rwa [Nat.gcd_eq_right (dvd_mul_right (total n) _)]
+  exact ⟨h.1,h.2.1⟩
 
-private theorem next_eq_term (k : ℕ) : a (k + 3) = nextTerm (L k) := by
-  have hi : k + 3 - 1 < (L (k + 1)).length := by rw [length_terms]; omega
-  rw [term_in_list (by omega) hi, List.getD_eq_getElem _ _ hi]
-  change (L k ++ [nextTerm (L k)])[k + 3 - 1]'(by simp [length_terms]) = _
-  rw [List.getElem_append_right (by rw [length_terms]; omega)]
-  simp [length_terms]
+private lemma inj : Function.Injective entry := by
+  apply Function.Injective.of_lt_imp_ne
+  intro i j h
+  match j with
+  | 0 => omega
+  | 1 => interval_cases i; decide
+  | k+2 =>
+    intro e
+    apply (ok k).2
+    rw [prefix_eq]
+    exact List.mem_map.mpr ⟨i,List.mem_range.mpr h,e⟩
 
-/-- An eligible even integer that is still absent bounds the next choice.
-Infinitely many even divisor totals would then force infinitely many distinct choices below it. -/
-private theorem every_positive_even {m : ℕ} (hm : 1 ≤ m) (he : Even m) :
-    ∃ n, 1 ≤ n ∧ a n = m := by
-  by_contra! hmissing
-  have unlisted (j : ℕ) : m ∉ L j := by
-    intro h
-    obtain ⟨i, hi, hval⟩ := List.getElem_of_mem h
-    have hindex : i + 1 - 1 < (L j).length := by simpa using hi
-    apply hmissing (i + 1) (by omega)
-    rw [term_in_list (by omega) hindex, List.getD_eq_getElem _ _ hindex]
-    simpa using hval
-  let small : Set ℕ := {n | 1 ≤ n ∧ a n ≤ m}
-  have finite : small.Finite :=
-    Set.Finite.of_injOn (t := Set.Iic m) (fun _ hn => hn.2)
-      (a_injective.mono fun _ hn => hn.1) (Set.finite_Iic m)
-  obtain ⟨B, hB⟩ := finite.bddAbove
-  obtain ⟨n, hn, even⟩ := arbitrarily_large_even_total (B + 2)
-  let k := n - 2
-  have hlen : (L k).length = n := by rw [length_terms]; omega
-  have hgcd : 1 < Nat.gcd m (divisorTotal (L k).length) := by
-    rw [hlen]
-    exact lt_of_lt_of_le (by decide : 1 < 2) (Nat.le_of_dvd
-      (Nat.gcd_pos_of_pos_left _ hm) (Nat.dvd_gcd (even_iff_two_dvd.mp he) (even_iff_two_dvd.mp even)))
-  have ha : a (k + 3) ≤ m := by
-    rw [next_eq_term]
-    exact Nat.sInf_le ⟨hm, unlisted k, hgcd⟩
-  have hkB := hB (show k + 3 ∈ small from ⟨by omega, ha⟩)
-  omega
+-- The summatory divisor function changes parity at every power of two.
+private lemma late (B : ℕ) : ∃ n > B, 2 ≤ n ∧ Even (total n) := by
+  let N := 2^(B+3)
+  have big : B+3 < N := Nat.lt_pow_self (by decide)
+  have odd (i : ℕ) : sigma 1 (2^i) % 2 = 1 := by
+    rw [sigma_one_apply_prime_pow Nat.prime_two]
+    induction i with
+    | zero => decide
+    | succ i ih => rw [sum_range_succ, Nat.add_mod, ih, pow_succ]; simp
+  have add : total N = sigma 1 N + total (N-1) := by
+    have eq : Icc 1 N = insert N (Icc 1 (N-1)) := by ext; simp; omega
+    unfold total
+    rw [eq, sum_insert (by simp; omega)]
+  have parity : sigma 1 N % 2 = 1 := odd _
+  by_cases h : Even (total (N-1))
+  · exact ⟨N-1,by omega,by omega,h⟩
+  rw [Nat.even_iff] at h
+  exact ⟨N,by omega,by omega,Nat.even_iff.mpr (by omega)⟩
 
-end OMA.OeisA358209Proof
-
-/-- The greedy sequence is positive and injective and contains every positive even integer. -/
 theorem OMA.solution : OMA.R_oeis_a358209_R1.H1 := by
-  exact ⟨fun _ h => OMA.OeisA358209Proof.a_positive h, OMA.OeisA358209Proof.a_injective,
-    fun _ h he => OMA.OeisA358209Proof.every_positive_even h he⟩
+  refine ⟨?_, ?_, ?_⟩
+  · rintro (_ | i) hi
+    · omega
+    rw [read_entry]
+    match i with
+    | 0 | 1 => decide
+    | k+2 => exact (ok k).1
+  · rintro (_ | i) hi (_ | j) hj e <;> simp_all [read_entry, inj.eq_iff]
+  intro m hm he
+  by_contra miss
+  obtain ⟨B,hB⟩ := ((Set.finite_le_nat m).preimage inj.injOn).bddAbove
+  obtain ⟨n,hn,h2,even⟩ := late B
+  obtain ⟨k,rfl⟩ : ∃ k, n = k+2 := ⟨n-2,by omega⟩
+  apply hn.not_ge
+  apply hB
+  change entry (k+2) ≤ m
+  apply Nat.sInf_le
+  refine ⟨hm, ?_, ?_⟩
+  · rw [prefix_eq]
+    intro h
+    obtain ⟨i,_,e⟩ := List.mem_map.mp h
+    exact miss ⟨i+1,by omega,(read_entry i).trans e⟩
+  · rw [show (L k).length = k+2 by simp [prefix_eq]]
+    exact Nat.le_of_dvd (Nat.gcd_pos_of_pos_left _ hm)
+      (Nat.dvd_gcd (even_iff_two_dvd.mp he) (even_iff_two_dvd.mp even))
