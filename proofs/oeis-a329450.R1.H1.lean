@@ -1,132 +1,58 @@
 import OMAReductions.R_oeis_a329450_R1
-import Mathlib
 
-/-!
-# Injectivity of the greedy non-prime-sum sequence (OEIS A329450, H1)
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/0f6ec1fa0ce72e2475682c2fb8c9a2ad11e610c6/proofs/oeis-a329450.lean (via LTS Wiki, @avivorly)
+open OMA.S_oeis_a329450 Finset
 
-We prove `OMA.R_oeis_a329450_R1.H1`: `Function.Injective a`.
+private def good (n : ℕ) : Set ℕ :=
+  {k | k ∉ pre n ∧ ∀ x ∈ (pre n).drop (n-2), ¬ (x+k).Prime}
 
-At every step `n`, `(pre n).drop (n - 2)` contains at most two entries `x0, x1`. Choosing
-`r ∈ {0, ..., 5}` with `r % 2 = x0 % 2` and `(r + x1) % 3 = 0`, every `k = 6 * (t + 1) + r`
-satisfies `2 ∣ x0 + k` with `x0 + k ≥ 6` and `3 ∣ x1 + k` with `x1 + k ≥ 6`, so neither sum is
-prime. Among `n + 1` such values, at least one does not appear in the length-`n` list `pre n`.
-Hence the greedy set is always nonempty, so `a n ∉ pre n`, which yields `a i ≠ a j` for `i < j`.
--/
+private lemma step (n : ℕ) : a n = sInf (good n) := by simp [a, pre, good]
 
-open OMA.S_oeis_a329450
-
-namespace A329450H1Proof
-
-private lemma exists_residue (a b : ℕ) :
-    ∃ r < 6, r % 2 = a % 2 ∧ (b + r) % 3 = 0 := by
-  have ha : a % 2 < 2 := Nat.mod_lt a (by omega)
-  have hb : b % 3 < 3 := Nat.mod_lt b (by omega)
-  rcases (show a % 2 = 0 ∨ a % 2 = 1 by omega) with ha0 | ha1 <;>
-    rcases (show b % 3 = 0 ∨ b % 3 = 1 ∨ b % 3 = 2 by omega) with hb0 | hb1 | hb2
-  · exact ⟨0, by omega, by omega, by omega⟩
-  · exact ⟨2, by omega, by omega, by omega⟩
-  · exact ⟨4, by omega, by omega, by omega⟩
-  · exact ⟨3, by omega, by omega, by omega⟩
-  · exact ⟨5, by omega, by omega, by omega⟩
-  · exact ⟨1, by omega, by omega, by omega⟩
-
-private lemma extend_exists (L : List ℕ) :
-    ∃ k ≤ 6 * L.length + 12,
-      k ∉ L ∧ ∀ x ∈ L.drop (L.length - 2), ¬ (x + k).Prime := by
-  let tail := L.drop (L.length - 2)
-  have htlen : tail.length ≤ 2 := by
-    simp only [tail, List.length_drop]
-    omega
-  let x0 := tail.getD 0 0
-  let x1 := tail.getD 1 0
-  obtain ⟨r, hr6, hr2, hr3⟩ := exists_residue x0 x1
-  let f : ℕ → ℕ := fun t => 6 * (t + 1) + r
-  have hfinj : Function.Injective f := fun t1 t2 h => by dsimp only [f] at h; omega
-  let img := (Finset.range (L.length + 1)).image f
-  have hcard_img : img.card = L.length + 1 := by
-    rw [Finset.card_image_of_injective _ hfinj, Finset.card_range]
-  have hcard_L : L.toFinset.card ≤ L.length := List.toFinset_card_le L
-  have hnot_sub : ¬ img ⊆ L.toFinset := by
-    intro hsub
-    have := Finset.card_le_card hsub
-    omega
-  rw [Finset.not_subset] at hnot_sub
-  rcases hnot_sub with ⟨k, hk_img, hk_not⟩
-  rw [Finset.mem_image] at hk_img
-  rcases hk_img with ⟨t, ht, rfl⟩
-  rw [Finset.mem_range] at ht
-  rw [List.mem_toFinset] at hk_not
-  refine ⟨f t, by dsimp only [f]; omega, hk_not, ?_⟩
-  intro x hx
-  change x ∈ tail at hx
-  have hmem : x = x0 ∨ x = x1 := by
-    cases htail : tail with
-    | nil => simp [htail] at hx
-    | cons a u =>
-      cases u with
-      | nil =>
-        simp only [htail, List.mem_singleton] at hx
-        left; simp [x0, htail, hx]
-      | cons b v =>
-        cases v with
-        | nil =>
-          simp only [htail, List.mem_cons, List.not_mem_nil, or_false] at hx
-          rcases hx with rfl | rfl
-          · left; simp [x0, htail]
-          · right; simp [x1, htail]
-        | cons _ _ =>
-          rw [htail] at htlen
-          simp at htlen
-  rcases hmem with rfl | rfl
-  · intro hp
-    have hdvd : 2 ∣ x0 + f t := by dsimp only [f]; omega
-    have hgt : 2 < x0 + f t := by dsimp only [f]; omega
-    have h2 : x0 + f t = 2 := (Nat.prime_dvd_prime_iff_eq Nat.prime_two hp).1 hdvd |>.symm
-    omega
-  · intro hp
-    have hdvd : 3 ∣ x1 + f t := by dsimp only [f]; omega
-    have hgt : 3 < x1 + f t := by dsimp only [f]; omega
-    have h3 : x1 + f t = 3 := (Nat.prime_dvd_prime_iff_eq (by norm_num) hp).1 hdvd |>.symm
-    omega
-
-private lemma pre_length (n : ℕ) : (pre n).length = n := by
+private lemma prefix_list (n : ℕ) : pre n = (List.range n).map a := by
   induction n with
   | zero => rfl
   | succ n ih =>
-    simp [pre, ih]
+    change pre n ++ [sInf (good n)] = _
+    rw [List.range_succ, List.map_append, ← ih, ← step]
+    rfl
 
-private lemma a_eq_sInf (n : ℕ) :
-    a n = sInf {k : ℕ | k ∉ pre n ∧ ∀ x ∈ (pre n).drop (n - 2), ¬ (x + k).Prime} := by
-  simp [a, pre]
+private lemma two (L : List ℕ) (h : L.length ≤ 2) : ∃ x y : ℕ, ∀ z ∈ L, z = x ∨ z = y := by
+  rcases L with _ | ⟨u, _ | ⟨v, _ | ⟨w, t⟩⟩⟩
+  · exact ⟨0, 0, by simp⟩
+  · exact ⟨u, u, by simp⟩
+  · exact ⟨u, v, by simp⟩
+  · simp at h
 
-private lemma a_not_mem_pre (n : ℕ) : a n ∉ pre n := by
-  rw [a_eq_sInf]
-  obtain ⟨k, _, hk1, hk2⟩ := extend_exists (pre n)
-  rw [pre_length] at hk2
-  have hne : {k : ℕ | k ∉ pre n ∧ ∀ x ∈ (pre n).drop (n - 2), ¬ (x + k).Prime}.Nonempty :=
-    ⟨k, hk1, hk2⟩
-  exact (Nat.sInf_mem hne).1
+-- One of the n+1 candidates from this residue class is still unused.
+private lemma bounds (n : ℕ) : a n ∈ good n ∧ a n ≤ 6*n+11 := by
+  have len : (pre n).length = n := by simp [prefix_list]
+  obtain ⟨x,y,hxy⟩ := two ((pre n).drop (n-2)) (by rw [List.length_drop, len]; omega)
+  let f := fun i : ℕ => (3*x+2*y)%6 + 6*(i+1)
+  have hf : Function.Injective f := by intro i j h; unfold f at h; omega
+  have card : (pre n).toFinset.card < ((range (n+1)).image f).card := by
+    rw [card_image_of_injective _ hf, card_range]
+    exact Nat.lt_succ_of_le ((List.toFinset_card_le _).trans_eq len)
+  obtain ⟨k,hk,fresh⟩ := exists_mem_notMem_of_card_lt_card card
+  obtain ⟨i,hi,rfl⟩ := mem_image.mp hk
+  have valid : f i ∈ good n := by
+    refine ⟨by simpa using fresh, ?_⟩
+    intro z hz hp
+    unfold f at hp
+    rcases hxy z hz with h | h
+    · have := hp.eq_one_or_self_of_dvd 2 (by omega)
+      omega
+    · have := hp.eq_one_or_self_of_dvd 3 (by omega)
+      omega
+  rw [step]
+  rw [mem_range] at hi
+  exact ⟨Nat.sInf_mem ⟨_, valid⟩, (Nat.sInf_le valid).trans (by unfold f; omega)⟩
 
-private lemma mem_pre_of_lt {i n : ℕ} (h : i < n) : a i ∈ pre n := by
-  induction n with
-  | zero => omega
-  | succ n ih =>
-    simp only [pre, List.mem_append, List.mem_singleton]
-    rcases Nat.lt_succ_iff_lt_or_eq.1 h with hlt | rfl
-    · exact Or.inl (ih hlt)
-    · exact Or.inr (a_eq_sInf i)
+private lemma inj : Function.Injective a := by
+  apply Function.Injective.of_lt_imp_ne
+  intro i j h e
+  apply (bounds j).1.1
+  rw [prefix_list]
+  exact List.mem_map.mpr ⟨i, List.mem_range.mpr h, e⟩
 
-end A329450H1Proof
 
-theorem OMA.solution : OMA.R_oeis_a329450_R1.H1 := by
-  intro i j hij
-  rcases lt_trichotomy i j with hlt | rfl | hgt
-  · exfalso
-    have hmem : a i ∈ pre j := A329450H1Proof.mem_pre_of_lt hlt
-    rw [hij] at hmem
-    exact A329450H1Proof.a_not_mem_pre j hmem
-  · rfl
-  · exfalso
-    have hmem : a j ∈ pre i := A329450H1Proof.mem_pre_of_lt hgt
-    rw [← hij] at hmem
-    exact A329450H1Proof.a_not_mem_pre i hmem
+theorem OMA.solution : OMA.R_oeis_a329450_R1.H1 := inj
