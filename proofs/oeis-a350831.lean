@@ -1,8 +1,6 @@
 import OMAStatements.S_oeis_a350831
-import Mathlib.Data.Nat.Digits.Lemmas
-import Mathlib.Algebra.Order.BigOperators.Group.List
-import Mathlib.Data.Set.Finite.Basic
-import Mathlib.Data.Fintype.Pigeonhole
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a350831.lean
+import Mathlib
 
 namespace OMA.P_oeis_a350831
 
@@ -43,44 +41,33 @@ private lemma history_mod (n : ℕ) : (history n).headD 1 % 10 ≠ 0 ∧ 0 < (hi
     have hmem := Nat.sInf_mem (cand_nonempty (history n) ih.1)
     exact ⟨hmem.2.2.1, hmem.2.1⟩
 
-private lemma mem_history_iff (n x : ℕ) : x ∈ history n ↔ ∃ i ≤ n, term i = x := by
+private lemma mem_history_iff (n x : ℕ) : x ∈ history n ↔ ∃ i < n+1, term i = x := by
   induction n with
-  | zero =>
-    simp only [history, List.mem_singleton]
-    constructor
-    · intro h; exact ⟨0, le_rfl, by simp [term, history, h]⟩
-    · rintro ⟨i, hi, rfl⟩
-      obtain rfl : i = 0 := by omega
-      rfl
+  | zero => simp [history,term,eq_comm]
   | succ n ih =>
-    simp only [history, List.mem_cons, ih]
-    exact ⟨fun h => h.elim (fun h => ⟨n + 1, le_rfl, h.symm⟩) fun ⟨i, hi, h⟩ => ⟨i, by omega, h⟩,
-      fun ⟨i, hi, h⟩ => (Nat.eq_or_lt_of_le hi).elim (fun e => Or.inl (by rw [← h, e]; rfl))
-        (fun lt => Or.inr ⟨i, by omega, h⟩)⟩
+    change x ∈ term (n+1) :: history n ↔ _
+    rw [Nat.exists_lt_succ_right,List.mem_cons,ih,show x = term (n+1) ↔ term (n+1) = x by exact eq_comm,or_comm]
 
-private lemma mem_range_of_inf {d f m : ℕ} (hinf : {n : ℕ | term n % 10 = d}.Infinite)
-    (hpf : paired d f) (hm : 0 < m) (hmod : m % 10 ≠ 0) (hf : (Nat.digits 10 m).getLastD 0 = f) :
-    ∃ n : ℕ, term n = m := by
-  have hinj : Function.Injective term := by
-    intro i j hij; by_contra hne
-    have hlt : ∀ a b, a < b → term a ≠ term b := fun a b hab h =>
-      (Nat.sInf_mem (cand_nonempty (history (b - 1)) (history_mod (b - 1)).1)).1 (by
-        change next (history (b - 1)) ∈ history (b - 1)
-        rw [show next (history (b - 1)) = term b by rw [show b = (b - 1) + 1 by omega]; rfl,
-          ← h, mem_history_iff]
-        exact ⟨a, by omega, rfl⟩)
-    rcases Nat.lt_or_gt_of_ne hne with h | h
-    · exact hlt i j h hij
-    · exact hlt j i h hij.symm
-  by_contra hnot; push Not at hnot
-  have hsub : (fun n => term (n + 1)) '' {n | term n % 10 = d} ⊆ (Finset.range (m + 1) : Set ℕ) := by
-    rintro _ ⟨n, hn, rfl⟩
-    simp only [Finset.coe_range, Set.mem_Iio]
-    have hle : term (n + 1) ≤ m := Nat.sInf_le ⟨fun h => by
-      obtain ⟨i, _, hi⟩ := (mem_history_iff n m).mp h; exact hnot i hi, hm, hmod, by
-      show paired (term n % 10) _; rw [hn, hf]; exact hpf⟩
-    omega
-  exact (hinf.image (hinj.comp fun _ _ h => by omega).injOn) ((Finset.finite_toSet _).subset hsub)
+private lemma inj : Function.Injective term := by
+  apply Function.Injective.of_lt_imp_ne
+  rintro i (_ | j) h e
+  · omega
+  exact (Nat.sInf_mem (cand_nonempty (history j) (history_mod j).1)).1
+    ((mem_history_iff j _).mpr ⟨i,h,e⟩)
+
+open Filter
+
+-- A missing target cannot be allowed after a sufficiently late term.
+private lemma force {m : ℕ} (hm : 0 < m) (hmod : m % 10 ≠ 0)
+    (h : ∃ᶠ n in atTop, paired (term n % 10) ((Nat.digits 10 m).getLastD 0)) :
+    ∃ i, term i = m := by
+  by_contra miss
+  obtain ⟨N,hN⟩ := ((Set.finite_Iic m).preimage inj.injOn).bddAbove
+  obtain ⟨n,hn,hp⟩ := frequently_atTop.1 h N
+  have le : term (n+1) ≤ m := Nat.sInf_le ⟨fun he => by
+    obtain ⟨j,_,e⟩ := (mem_history_iff n m).mp he
+    exact miss ⟨j,e⟩,hm,hmod,hp⟩
+  exact (Nat.lt_succ_of_le hn).not_ge (hN le)
 
 theorem main_proof : type_of% @OMA.S_oeis_a350831.main := by
   intro m hm hmod
@@ -91,31 +78,30 @@ theorem main_proof : type_of% @OMA.S_oeis_a350831.main := by
     have := Nat.digits_lt_base (by decide : 1 < 10) (List.getLast_mem hne)
     omega
   obtain ⟨e, he1, he9, hpe⟩ := exists_paired hfb.1 hfb.2
-  obtain ⟨d0, hd0⟩ := Finite.exists_infinite_fiber (fun n => (⟨term n % 10, Nat.mod_lt _ (by decide)⟩ : Fin 10))
-  have hd_inf : {n | term n % 10 = d0.val}.Infinite :=
-    (Set.infinite_coe_iff.mp hd0).mono fun n (h : (⟨term n % 10, Nat.mod_lt _ (by decide)⟩ : Fin 10) = d0) => congrArg Fin.val h
-  obtain ⟨n0, hn0⟩ := hd_inf.nonempty
-  have hmod0 : term n0 % 10 ≠ 0 := (history_mod n0).1
-  have hlt0 := d0.isLt
-  have hn0' : term n0 % 10 = d0.val := hn0
-  obtain ⟨f0, hf1, hf9, hpf0⟩ := exists_paired (by omega : 1 ≤ d0.val) (by omega : d0.val ≤ 9)
-  have hex : ∀ k : ℕ, ∃ n, term n = f0 * 10 ^ (k + 1) + e := fun k => by
-    have hm10 : (f0 * 10 ^ (k + 1) + e) % 10 = e := by
-      rw [pow_succ, ← mul_assoc, Nat.mul_add_mod_self_right]; exact Nat.mod_eq_of_lt (by omega)
-    exact mem_range_of_inf hd_inf hpf0 (by omega) (by omega) (getLastD_mul_pow_add hf1 hf9 he1 he9 (by omega))
-  choose g hg using hex
-  have hg_inj : Function.Injective g := fun k1 k2 h => by
-    have h1 : f0 * 10 ^ (k1 + 1) + e = f0 * 10 ^ (k2 + 1) + e := by rw [← hg k1, ← hg k2, h]
-    have h2 : 10 ^ (k1 + 1) = 10 ^ (k2 + 1) :=
-      Nat.eq_of_mul_eq_mul_left (by omega : 0 < f0) (by omega : f0 * 10 ^ (k1 + 1) = f0 * 10 ^ (k2 + 1))
-    have h3 := Nat.pow_right_injective (by decide : 2 ≤ 10) h2
-    omega
-  have he_inf : {n | term n % 10 = e}.Infinite :=
-    (Set.infinite_range_of_injective hg_inj).mono (by
-      rintro _ ⟨k, rfl⟩
-      simp only [Set.mem_ofPred_eq, hg k, pow_succ, ← mul_assoc, Nat.mul_add_mod_self_right]
-      exact Nat.mod_eq_of_lt (by omega))
-  exact mem_range_of_inf he_inf hpe.symm hm hmod rfl
+  obtain ⟨d,hd⟩ : ∃ d : Fin 10, ∃ᶠ n in atTop, term n % 10 = d.val :=
+    frequently_exists.1 (frequently_atTop.2 fun N => ⟨N,le_rfl,⟨_,Nat.mod_lt _ (by decide)⟩,rfl⟩)
+  obtain ⟨i,_,hi⟩ := frequently_atTop.1 hd 0
+  have hne : d.val ≠ 0 := hi ▸ (history_mod i).1
+  obtain ⟨f,hf1,hf9,hpf⟩ := exists_paired (Nat.pos_of_ne_zero hne) (by have := d.isLt; omega)
+  apply force hm hmod
+  refine frequently_atTop.2 fun N => ?_
+  let k := (history N).sum+1
+  have hk : 1 ≤ k := Nat.succ_pos _
+  let x := f * 10^k + e
+  have hlast : x % 10 = e := by
+    unfold x k
+    rw [pow_succ,← mul_assoc,Nat.mul_add_mod_self_right,Nat.mod_eq_of_lt (by omega)]
+  have hfirst := getLastD_mul_pow_add hf1 hf9 he1 he9 hk
+  obtain ⟨n,hn⟩ := force (m := x) (by unfold x;omega) (by omega) (hd.mono fun _ h => by
+    rw [h]; unfold x; rw [hfirst]; exact hpf)
+  refine ⟨n,?_,by rw [hn,hlast];exact hpe.symm⟩
+  by_contra! lt
+  have hl := List.le_sum_of_mem ((mem_history_iff N x).mpr ⟨n,by omega,hn⟩)
+  have hp : k < 10^k := Nat.lt_pow_self (by decide : 1 < 10)
+  have : 10^k ≤ f*10^k := Nat.le_mul_of_pos_left _ hf1
+  unfold x at hl
+  unfold k at *
+  omega
 
 end OMA.P_oeis_a350831
 

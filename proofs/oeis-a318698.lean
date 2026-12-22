@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a318698
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a318698.lean
 import Mathlib
 
 /-!
@@ -56,45 +57,40 @@ theorem value_parity (seed n : ℕ) : a seed n % 2 = (n + seed) % 2 := by
   | succ n => exact (step seed n).1.2.1
 
 theorem inj (seed : ℕ) : Function.Injective (a seed) := by
-  have (i j) (h : i < j) : a seed i ≠ a seed j := by
-    obtain ⟨n, rfl⟩ : ∃ n, j = n + 1 := ⟨j - 1, by omega⟩
-    exact fun e => (step seed n).1.1 (by simp [seen]; exact ⟨i, by omega, e⟩)
-  intro i j h
-  by_contra hn
-  rcases Nat.lt_or_gt_of_ne hn with h' | h'
-  exacts [this _ _ h' h, this _ _ h' h.symm]
+  apply Function.Injective.of_lt_imp_ne
+  rintro i (_ | j) h e
+  · omega
+  exact (step seed j).1.1 (by rw [seen]; exact Finset.mem_image.mpr ⟨i,Finset.mem_range.mpr h,e⟩)
 
-def R (seed p d : ℕ) : Prop := ∃ᶠ n in atTop, a seed n % 2 = p ∧ d ∈ digits (a seed n)
-
--- Each sufficiently late occurrence of the digit gives another turn on
--- which a missing opposite-parity value would be an eligible choice.
-theorem forced {seed p d m : ℕ} (hr : R seed p d) (hm : m % 2 = 1 - p) (hd : d ∈ digits m) :
-    ∃ n, a seed n = m := by
-  by_contra hmiss
-  obtain ⟨N, hN⟩ := eventually_atTop.1 ((inj seed).nat_tendsto_atTop.eventually_gt_atTop m)
-  obtain ⟨n, hn, hp, hnd⟩ := frequently_atTop.1 hr N
-  have := value_parity seed n
-  exact (hN (n + 1) (by omega)).not_ge ((step seed n).2 m
-    ⟨by simp [seen]; exact fun i _ h => hmiss ⟨i, h⟩, by omega, d, hnd, hd⟩)
-
-theorem spread {seed p d e : ℕ} (hr : R seed p d) (he : e < 10) : R seed (1 - p) e :=
-  frequently_atTop.2 fun N => by
-    obtain ⟨i, -, -, hi⟩ := frequently_atTop.1 hr 0
-    obtain ⟨x, hx, hp, hd, hxe⟩ :=
-      large_suffix (digit_lt hi) he (r := 1 - p) (by omega) ((state seed N).2.sup id)
-    obtain ⟨n, rfl⟩ := forced hr hp hd
-    refine ⟨n, ?_, hp, hxe⟩
-    by_contra h
-    exact hx.not_ge (Finset.le_sup (f := id) (by simp [seen]; exact ⟨n, by omega, rfl⟩))
-
-theorem bij (seed : ℕ) : Function.Bijective (a seed) := ⟨inj seed, fun m => by
-  obtain ⟨d, hd⟩ : ∃ d : Fin 10, R seed 0 d := frequently_exists.1 <| frequently_atTop.2 fun N => by
-    obtain ⟨d, hd⟩ := some_digit (a seed (2 * N + seed))
-    exact ⟨2 * N + seed, by omega, ⟨d, digit_lt hd⟩, by rw [value_parity]; omega, hd⟩
-  obtain ⟨e, he⟩ := some_digit m
-  rcases Nat.mod_two_eq_zero_or_one m with h | h
-  · exact forced (spread hd (digit_lt he)) (by omega) he
-  · exact forced (spread (spread hd (show 0 < 10 by norm_num)) (digit_lt he)) (by omega) he⟩
+-- Choose a recurrent digit on the target parity. A sufficiently large
+-- opposite-parity bridge with this and a target digit forces the target.
+theorem bij (seed : ℕ) : Function.Bijective (a seed) := by
+  refine ⟨inj seed,fun m => ?_⟩
+  have after (x : ℕ) (miss : ¬ ∃ i, a seed i = x) : ∃ N, ∀ n ≥ N,
+      x%2 = (n+1+seed)%2 → ¬ shares (a seed n) x := by
+    obtain ⟨N,hN⟩ := ((Set.finite_Iic x).preimage (inj seed).injOn).bddAbove
+    refine ⟨N,fun n hn hp hs => (Nat.lt_succ_of_le hn).not_ge (hN ((step seed n).2 x ⟨?_,hp,hs⟩))⟩
+    rw [seen]
+    exact fun h => by obtain ⟨i,_,e⟩ := Finset.mem_image.mp h; exact miss ⟨i,e⟩
+  by_contra miss
+  obtain ⟨B,hB⟩ := after m miss
+  obtain ⟨d,hd⟩ : ∃ d : Fin 10, ∃ᶠ n in atTop, (n+seed)%2 = m%2 ∧ d.val ∈ digits (a seed n) :=
+    frequently_exists.1 (frequently_atTop.2 fun N => by
+      obtain ⟨d,h⟩ := some_digit (a seed (2*N+seed+m))
+      exact ⟨2*N+seed+m,by omega,⟨d,digit_lt h⟩,by omega,h⟩)
+  obtain ⟨e,he⟩ := some_digit m
+  obtain ⟨x,hx,hp,hxd,hxe⟩ := large_suffix d.isLt (digit_lt he) (r := 1-m%2) (by omega)
+    ((state seed B).2.sup id)
+  by_cases old : ∃ i, a seed i = x
+  · obtain ⟨i,rfl⟩ := old
+    have hi : B ≤ i := by
+      by_contra! h
+      exact hx.not_ge (Finset.le_sup (f := id) (by simp [seen];exact ⟨i, by omega, rfl⟩))
+    have := value_parity seed i
+    exact hB i hi (by omega) ⟨e,hxe,he⟩
+  obtain ⟨N,hN⟩ := after x old
+  obtain ⟨i,hi,par,h⟩ := frequently_atTop.1 hd N
+  exact hN i hi (by omega) ⟨d,h,hxd⟩
 
 end OMA.S_oeis_a318698
 

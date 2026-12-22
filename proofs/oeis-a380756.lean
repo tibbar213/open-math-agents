@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a380756
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a380756.lean
 
 namespace ZerosProof
 
@@ -34,136 +35,52 @@ theorem zeros_shift (c : ℕ) (hc : 0 < c) (z : ℕ) : zeros (c * 2 ^ z) = zeros
     rw [e, zeros_bit0 _ (by positivity), ih]
     ring
 
-/-- The numbers `(2^t - 1) 2^(z+1) + 1`: `t` ones, `z` zeros, a final one. -/
-def fam (h z k : ℕ) : ℕ := (2 ^ (h * (k + 1)) - 1) * 2 ^ (z + 1) + 1
+-- One block of ones, then z zeroes and a final one. Choosing the block
+-- length as a large multiple of φ(u) makes the number 1 modulo the odd part.
+theorem above (n B : ℕ) (hn : 0 < n) : ∃ m > B, m.Coprime n ∧ zeros m = zeros n := by
+  obtain ⟨e,u,hu,rfl⟩ := Nat.exists_eq_two_pow_mul_odd hn.ne'
+  let t := u.totient * (B+1)
+  let z := zeros (2^e*u)
+  let c := (2^t-1)*2^z
+  have hphi : 0 < u.totient := Nat.totient_pos.mpr hu.pos
+  have ht : B+1 ≤ t := Nat.le_mul_of_pos_left _ hphi
+  have hpow : t < 2^t := Nat.lt_two_pow_self
+  have hle : 2^t-1 ≤ c := Nat.le_mul_of_pos_right _ (by positivity)
+  have mod : 2^t ≡ 1 [MOD u] := by
+    rw [show t = u.totient * (B+1) from rfl,pow_mul]
+    simpa using (Nat.ModEq.pow_totient (Nat.coprime_two_left.mpr hu)).pow (B+1)
+  have dv : u ∣ 2^t-1 := (Nat.modEq_iff_dvd' Nat.one_le_two_pow).mp mod.symm
+  refine ⟨2*c+1,by omega, (Nat.Coprime.pow_right e (Nat.coprime_two_right.mpr ⟨c,rfl⟩)).mul_right ?_,?_⟩
+  · obtain ⟨k,hk⟩ : u ∣ 2*c := (dv.trans (dvd_mul_right _ _)).trans (dvd_mul_left _ _)
+    rw [hk]; simp
+  · rw [zeros_bit1, show c = (2^t-1)*2^z from rfl,zeros_shift _ (by omega),zeros_ones,zero_add]
 
-theorem fam_zeros (h z k : ℕ) (hh : 0 < h) : zeros (fam h z k) = z := by
-  unfold fam
-  have h1 : 2 ≤ 2 ^ (h * (k + 1)) := by
-    have : 2 ^ 1 ≤ 2 ^ (h * (k + 1)) :=
-      Nat.pow_le_pow_right (by norm_num) (Nat.mul_pos hh (Nat.succ_pos k))
-    simpa using this
-  have e : (2 ^ (h * (k + 1)) - 1) * 2 ^ (z + 1) + 1
-      = 2 * ((2 ^ (h * (k + 1)) - 1) * 2 ^ z) + 1 := by
-    rw [pow_succ]
-    ring
-  rw [e, zeros_bit1, zeros_shift _ (by omega), zeros_ones]
-  omega
+theorem spec {n : ℕ} (hn : 0 < n) : IsLeast {x : ℕ | 0 < x ∧
+    (∀ i : Fin n, 0 < (i : ℕ) → a i ≠ x) ∧ Nat.Coprime n x ∧ zeros n = zeros x} (a n) := by
+  obtain ⟨m,hm,hc,hz⟩ := above n ((Finset.range n).sup a) hn
+  conv_rhs => rw [a]
+  apply isLeast_csInf
+  refine ⟨m,by omega,fun i _ h => hm.not_ge ?_,hc.symm,hz.symm⟩
+  exact h ▸ Finset.le_sup (f := a) (Finset.mem_range.mpr i.isLt)
 
-theorem fam_lt (h z k : ℕ) (hh : 0 < h) : fam h z k < fam h z (k + 1) := by
-  unfold fam
-  have h1 : 2 ^ (h * (k + 1)) < 2 ^ (h * (k + 1 + 1)) :=
-    Nat.pow_lt_pow_right (by norm_num) (by nlinarith)
-  have h0 : 1 ≤ 2 ^ (h * (k + 1)) := Nat.one_le_two_pow
-  have h2 : 2 ^ (h * (k + 1)) - 1 < 2 ^ (h * (k + 1 + 1)) - 1 := by omega
-  have h3 := Nat.mul_lt_mul_of_pos_right h2 (show 0 < 2 ^ (z + 1) by positivity)
-  omega
+theorem inj : Set.InjOn a (Set.Ioi 0) := by
+  intro i hi j hj e
+  rcases lt_trichotomy i j with h | h | h
+  · exact ((spec hj).1.2.1 ⟨i,h⟩ hi e).elim
+  · exact h
+  · exact ((spec hi).1.2.1 ⟨j,h⟩ hj e.symm).elim
 
-theorem fam_mono (h z : ℕ) (hh : 0 < h) : StrictMono (fam h z) :=
-  strictMono_nat_of_lt_succ (fun k => fam_lt h z k hh)
-
-theorem cop_succ_mul (u c : ℕ) : Nat.Coprime (u * c + 1) u := by simp
-
-/-- For every positive `m` there is a strictly increasing family of numbers coprime to `m` with
-the same number of binary zeros. -/
-theorem exists_fam (m : ℕ) (hm : 0 < m) : ∃ f : ℕ → ℕ, StrictMono f ∧
-    ∀ k, 0 < f k ∧ Nat.Coprime (f k) m ∧ zeros (f k) = zeros m := by
-  obtain ⟨e, u, hu, rfl⟩ := Nat.exists_eq_two_pow_mul_odd (Nat.pos_iff_ne_zero.1 hm)
-  have hupos : 0 < u := hu.pos
-  have hcop2 : Nat.Coprime 2 u := by
-    rw [Nat.Prime.coprime_iff_not_dvd Nat.prime_two]
-    intro hd
-    obtain ⟨w, hw⟩ := hu
-    omega
-  have hphi : 0 < Nat.totient u := Nat.totient_pos.2 hupos
-  refine ⟨fam (Nat.totient u) (zeros (2 ^ e * u)), fam_mono _ _ hphi, fun k => ⟨?_, ?_, ?_⟩⟩
-  · unfold fam
-    omega
-  · have hmod : 2 ^ (Nat.totient u * (k + 1)) ≡ 1 [MOD u] := by
-      have h1 := (Nat.ModEq.pow_totient hcop2).pow (k + 1)
-      rw [← pow_mul, one_pow] at h1
-      exact h1
-    have hge : 1 ≤ 2 ^ (Nat.totient u * (k + 1)) := Nat.one_le_two_pow
-    have hdvd : u ∣ 2 ^ (Nat.totient u * (k + 1)) - 1 :=
-      (Nat.modEq_iff_dvd' hge).1 hmod.symm
-    obtain ⟨c, hc⟩ := hdvd
-    apply Nat.Coprime.mul_right
-    · apply Nat.Coprime.pow_right
-      rw [Nat.coprime_comm, Nat.Prime.coprime_iff_not_dvd Nat.prime_two]
-      unfold fam
-      have e2 : (2 ^ (Nat.totient u * (k + 1)) - 1) * 2 ^ (zeros (2 ^ e * u) + 1) + 1
-          = 2 * ((2 ^ (Nat.totient u * (k + 1)) - 1) * 2 ^ zeros (2 ^ e * u)) + 1 := by
-        rw [pow_succ]
-        ring
-      rw [e2]
-      omega
-    · unfold fam
-      rw [hc]
-      have e3 : u * c * 2 ^ (zeros (2 ^ e * u) + 1) + 1
-          = u * (c * 2 ^ (zeros (2 ^ e * u) + 1)) + 1 := by ring
-      rw [e3]
-      exact cop_succ_mul _ _
-  · exact fam_zeros _ _ k hphi
-
-def Sset (n : ℕ) : Set ℕ :=
-  {x : ℕ | 0 < x ∧ (∀ i : Fin n, 0 < (i : ℕ) → a i ≠ x) ∧ Nat.Coprime n x ∧ zeros n = zeros x}
-
-theorem a_def (n : ℕ) : a n = sInf (Sset n) := by
-  rw [a]
-  rfl
-
-theorem Sset_nonempty (n : ℕ) (hn : 0 < n) : (Sset n).Nonempty := by
-  obtain ⟨f, hf, hprop⟩ := exists_fam n hn
-  obtain ⟨M, hM⟩ : ∃ M, M = ∑ t ∈ Finset.range n, a t := ⟨_, rfl⟩
-  obtain ⟨h1, h2, h3⟩ := hprop (M + 1)
-  refine ⟨f (M + 1), h1, ?_, h2.symm, h3.symm⟩
-  intro i _ hi
-  have h4 : a i ≤ M := by
-    rw [hM]
-    exact Finset.single_le_sum (f := fun t => a t) (fun _ _ => Nat.zero_le _)
-      (Finset.mem_range.2 i.isLt)
-  have h5 := hf.id_le (M + 1)
-  have h6 : M + 1 ≤ f (M + 1) := h5
-  omega
-
-theorem a_mem (n : ℕ) (hn : 0 < n) : a n ∈ Sset n := by
-  rw [a_def]
-  exact Nat.sInf_mem (Sset_nonempty n hn)
-
-theorem a_ne {i n : ℕ} (hi : 0 < i) (h : i < n) : a i ≠ a n :=
-  (a_mem n (by omega)).2.1 ⟨i, h⟩ hi
-
-theorem a_inj (i j : ℕ) (hi : 0 < i) (hj : 0 < j) (h : a i = a j) : i = j := by
-  by_contra hne
-  rcases Nat.lt_or_gt_of_ne hne with h1 | h1
-  · exact a_ne hi h1 h
-  · exact a_ne hj h1 h.symm
-
-theorem a_min (n x : ℕ) (hx : 0 < x) (hnew : ∀ i, 0 < i → i < n → a i ≠ x)
-    (hc : Nat.Coprime n x) (hz : zeros n = zeros x) : a n ≤ x := by
-  rw [a_def]
-  exact Nat.sInf_le ⟨hx, fun i hi => hnew i hi i.isLt, hc, hz⟩
-
-theorem surj (m : ℕ) (hm : 0 < m) : ∃ n, 0 < n ∧ a n = m := by
-  by_contra hcon
-  push Not at hcon
-  obtain ⟨f, hf, hprop⟩ := exists_fam m hm
-  have hlt : ∀ k, a (f k) < m := by
-    intro k
-    obtain ⟨h1, h2, h3⟩ := hprop k
-    have h4 := a_min (f k) m hm (fun i hi _ => hcon i hi) h2 h3
-    have h5 := hcon (f k) h1
-    omega
-  have hinj : Function.Injective (fun k => a (f k)) := by
-    intro k k' hkk
-    have h1 := a_inj (f k) (f k') (hprop k).1 (hprop k').1 hkk
-    exact hf.injective h1
-  have hsub : (Finset.range (m + 1)).image (fun k => a (f k)) ⊆ Finset.range m := by grind
-  have h1 := Finset.card_le_card hsub
-  rw [Finset.card_image_of_injective _ hinj, Finset.card_range, Finset.card_range] at h1
-  omega
+theorem sol : type_of% @OMA.S_oeis_a380756.main := by
+  refine ⟨fun m hm => ?_, fun _ _ hi hj => inj hi hj⟩
+  by_contra miss
+  let S := {n | 0 < n ∧ a n ≤ m}
+  have sub : a '' S ⊆ Set.Iic m := Set.image_subset_iff.2 fun _ h => h.2
+  obtain ⟨B,hB⟩ := (Set.Finite.of_finite_image ((Set.finite_Iic m).subset sub)
+    (inj.mono (show S ⊆ Set.Ioi 0 from fun _ h => h.1))).bddAbove
+  obtain ⟨n,hn,hc,hz⟩ := above m B hm
+  have hp : 0 < n := by omega
+  exact hn.not_ge (hB (a := n) ⟨hp,(spec hp).2 ⟨hm,fun i hi h => miss ⟨i,hi,h⟩,hc,hz⟩⟩)
 
 end ZerosProof
 
-theorem OMA.solution : type_of% @OMA.S_oeis_a380756.main :=
-  ⟨ZerosProof.surj, ZerosProof.a_inj⟩
+theorem OMA.solution : type_of% @OMA.S_oeis_a380756.main := ZerosProof.sol
