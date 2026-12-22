@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a296344
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a296344.lean
 
 namespace OMA.S_oeis_a296344
 
@@ -156,146 +157,93 @@ private theorem a_eq (n : ℕ) :
 
 open Finset BigOperators
 
-private theorem a_ne {i j : ℕ} (hne : i ≠ j) (hc : Collinear (pos i) (pos j)) :
-    a i ≠ a j := by
-  have forward : ∀ i j, i < j → Collinear (pos i) (pos j) → a i ≠ a j := by
-    intro i j hij hcol
-    have hnon : {m : ℕ | ∀ k < j, Collinear (pos k) (pos j) → a k ≠ m}.Nonempty := by
-      refine ⟨(∑ k ∈ range j, a k) + 1, ?_⟩
-      intro k hk _
-      have : a k ≤ ∑ l ∈ range j, a l :=
-        single_le_sum (fun l _ => Nat.zero_le (a l)) (mem_range.mpr hk)
-      omega
-    rw [a_eq j]
-    exact Nat.sInf_mem hnon i hij hcol
-  rcases lt_or_gt_of_ne hne with h | h
-  · exact forward i j h hc
-  · exact (forward j i h (by
-      rcases hc with hc | hc | hc
-      · exact Or.inl hc.symm
-      · exact Or.inr (Or.inl hc.symm)
-      · exact Or.inr (Or.inr hc.symm))).symm
+private theorem same {i j : ℕ} (hc : Collinear (pos i) (pos j)) (he : a i = a j) : i = j := by
+  have forward (k l : ℕ) (hkl : k < l) (h : Collinear (pos k) (pos l)) : a k ≠ a l := by
+    rw [a_eq l]
+    refine Nat.sInf_mem (s := {m : ℕ | ∀ t < l, Collinear (pos t) (pos l) → a t ≠ m})
+      ⟨(∑ t ∈ range l, a t) + 1, ?_⟩ k hkl h
+    intro t ht _
+    have := single_le_sum (f := a) (fun _ _ => Nat.zero_le _) (mem_range.mpr ht)
+    omega
+  rcases lt_trichotomy i j with h | h | h
+  · exact (forward i j h hc he).elim
+  · exact h
+  · exact (forward j i h (by unfold Collinear at *; omega) he.symm).elim
 
--- An injective coordinate list omits exactly N - T integers from the ambient range.
-private theorem coordinate_sum_bound {N T : ℕ} (f : ℕ → ℕ)
-    (hf : Set.InjOn f ↑(range T)) (hb : ∀ i < T, f i < N) :
-    (∑ i ∈ range N, i) ≤ (∑ i ∈ range T, f i) + (N-T)*N := by
-  let S := (range T).image f
-  have hs : S ⊆ range N := by
-    intro i hi
-    obtain ⟨j, hj, rfl⟩ := mem_image.mp hi
-    exact mem_range.mpr (hb j (mem_range.mp hj))
-  have hc : S.card = T := by rw [show S = (range T).image f from rfl, card_image_of_injOn hf, card_range]
-  have hsum := sum_sdiff (f := id) hs
-  have hbound := sum_le_card_nsmul (range N \ S) id N
-    (fun i hi => (mem_range.mp (mem_sdiff.mp hi).1).le)
-  rw [card_sdiff_of_subset hs, card_range, hc, nsmul_eq_mul] at hbound
-  rw [show S = (range T).image f from rfl, sum_image hf] at hsum
-  change (∑ i ∈ range N \ S, i) + (∑ i ∈ range T, f i) = (∑ i ∈ range N, i) at hsum
-  change (∑ i ∈ range N \ S, i) ≤ (N-T)*N at hbound
-  rw [← hsum]
-  omega
+-- The least possible sum of n distinct naturals is 0 + ... + (n-1).
+private theorem initial_sum (s : Finset ℕ) : (∑ i ∈ range s.card, i) ≤ ∑ i ∈ s, i := by
+  induction s using Finset.induction_on_max with
+  | empty => simp
+  | insert a s hs ih =>
+    have ha : a ∉ s := fun h => (hs a h).false
+    have h : s.card ≤ a := (card_le_card (show s ⊆ range a from
+      fun i hi => mem_range.mpr (hs i hi))).trans_eq (card_range a)
+    rw [card_insert_of_notMem ha, sum_insert ha, sum_range_succ]
+    omega
 
-private theorem no_blocker_family (B : ℕ) (f g : ℕ → ℕ)
+-- Each coordinate needs a full triangular sum, but together they only
+-- have one triangular sum plus a fixed linear allowance.
+private theorem no_blockers (B : ℕ) (f g : ℕ → ℕ)
     (hf : Function.Injective f) (hg : Function.Injective g)
     (hfg : ∀ i, f i + g i = B+i+1) : False := by
-  let T := 4*B+8
-  let N := B+T+1
-  have hb (i : ℕ) (hi : i < T) : f i < N ∧ g i < N := by
-    have := hfg i
-    dsimp [N]
-    omega
-  have h₁ := coordinate_sum_bound f hf.injOn (fun i hi => (hb i hi).1)
-  have h₂ := coordinate_sum_bound g hg.injOn (fun i hi => (hb i hi).2)
-  have hsum : (∑ i ∈ range T, f i) + (∑ i ∈ range T, g i) =
-      T*(B+1) + ∑ i ∈ range T, i := by
-    rw [← sum_add_distrib]
-    simp only [hfg]
-    simp_rw [show ∀ i, B+i+1 = (B+1)+i by omega]
-    rw [sum_add_distrib, sum_const, card_range, nsmul_eq_mul]
-    rfl
-  have hn := sum_range_id_mul_two N
+  let T := 2*B+4
+  have bound (u : ℕ → ℕ) (hu : Function.Injective u) :
+      (∑ i ∈ range T, i) ≤ ∑ i ∈ range T, u i := by
+    have h := initial_sum ((range T).image u)
+    rw [card_image_of_injective _ hu, card_range, sum_image hu.injOn] at h
+    exact h
+  have h := Nat.add_le_add (bound f hf) (bound g hg)
+  rw [← sum_add_distrib (f := f) (g := g)] at h
+  simp_rw [hfg, show ∀ i, B+i+1 = B+1+i by omega] at h
+  rw [sum_add_distrib, sum_const, card_range, nsmul_eq_mul] at h
   have ht := sum_range_id_mul_two T
-  have hdiff : N-T = B+1 := by
-    dsimp [N]
-    omega
-  have hn' : N-1 = B+T := by dsimp [N]
-  have ht' : T-1 = 4*B+7 := by dsimp [T]
-  rw [hdiff] at h₁ h₂
-  rw [hn'] at hn
-  rw [ht'] at ht
-  have h := Nat.add_le_add h₁ h₂
-  dsimp [N, T] at h hn ht hsum
-  nlinarith only [h, hn, ht, hsum, Nat.zero_le B, Nat.zero_le (B*B)]
+  rw [show T-1 = 2*B+3 from rfl] at ht
+  have hp : 0 < T := by unfold T; omega
+  nlinarith only [ht, hp, h]
 
-private theorem exists_on_line (m : ℕ) : ∃ i, (pos i).1 = 0 ∧ a i = m := by
+private theorem on_axis {i j : ℕ} (hi : (pos i).1 = 0) (hj : (pos j).1 = 0)
+    (he : a i = a j) : i = j := same (Or.inr (Or.inl (hi.trans hj.symm))) he
+
+private theorem spoke_permutation (m : ℕ) : ∃! i, (pos i).1 = 0 ∧ a i = m := by
   classical
-  induction m using Nat.strong_induction_on with
-  | h m ih =>
-    by_contra hmissing
-    have hex : ∀ l : Fin m, ∃ i, (pos i).1 = 0 ∧ a i = l.val :=
-      fun l => ih l.val l.isLt
-    choose ind hind using hex
-    let B := ∑ l : Fin m, ind l
-    have hprev (k l : ℕ) (hk : B ≤ k) (hl : l < m) : a (vertex k) ≠ l := by
-      let t : Fin m := ⟨l, hl⟩
-      have ht : ind t ≤ B :=
-        single_le_sum (fun l _ => Nat.zero_le (ind l)) (mem_univ t)
-      have hv : k < vertex k := by unfold vertex; omega
-      have hne : ind t ≠ vertex k := by omega
-      have hc : Collinear (pos (ind t)) (pos (vertex k)) :=
-        Or.inr (Or.inl (by rw [vert_pos]; exact (hind t).1))
-      simpa only [(hind t).2] using (a_ne hne hc).symm
-    -- Once every smaller value has appeared on the line, each later vertex needs a blocker.
-    have hall (i : ℕ) : ∃ j < vertex (B+i),
-        Collinear (pos j) (pos (vertex (B+i))) ∧ a j = m := by
-      by_contra hn
-      push Not at hn
-      have ham : a (vertex (B+i)) ≤ m := by
-        rw [a_eq]
-        exact Nat.sInf_le hn
-      have hne : a (vertex (B+i)) ≠ m := fun he =>
-        hmissing ⟨vertex (B+i), by rw [vert_pos]; exact ⟨rfl, he⟩⟩
-      exact hprev (B+i) _ (by omega) (by omega) rfl
-    choose j hj hcol using hall
-    have geom (i : ℕ) : 0 < (pos (j i)).1 ∧ 0 ≤ (pos (j i)).2 ∧
-        (pos (j i)).1 + (pos (j i)).2 = (B : ℤ)+i+1 := by
-      have h := blocker_geom (hj i) (hcol i).1
-        (fun hz => hmissing ⟨j i, hz, (hcol i).2⟩)
-      push_cast at h
-      exact h
-    let f (i : ℕ) := (pos (j i)).1.toNat
-    let g (i : ℕ) := (pos (j i)).2.toNat
-    have hf (i : ℕ) : (f i : ℤ) = (pos (j i)).1 := Int.toNat_of_nonneg (geom i).1.le
-    have hg (i : ℕ) : (g i : ℤ) = (pos (j i)).2 := Int.toNat_of_nonneg (geom i).2.1
-    have jin : Function.Injective j := by
-      intro x y h
-      have hx := (geom x).2.2
-      have hy := (geom y).2.2
-      rw [h] at hx
-      omega
-    have distinct {x y : ℕ} (hne : x ≠ y) (hc : Collinear (pos (j x)) (pos (j y))) : False :=
-      a_ne (fun h => hne (jin h)) hc ((hcol x).2.trans (hcol y).2.symm)
-    apply no_blocker_family B f g
-    · intro x y h
-      by_contra hne
-      apply distinct hne
-      exact Or.inr (Or.inl (by rw [← hf, ← hf, h]))
-    · intro x y h
-      by_contra hne
-      apply distinct hne
-      exact Or.inl (by rw [← hg, ← hg, h])
-    · intro i
-      have := (geom i).2.2
-      rw [← hf, ← hg] at this
-      omega
-
-private theorem spoke_permutation : ∀ m : ℕ, ∃! i : ℕ, (pos i).1 = 0 ∧ a i = m := by
-  intro m
-  obtain ⟨i, hi⟩ := exists_on_line m
-  refine ⟨i, hi, fun j hj => ?_⟩
-  by_contra hn
-  exact a_ne hn (Or.inr (Or.inl (hj.1.trans hi.1.symm))) (hj.2.trans hi.2.symm)
+  suffices h : ∃ i, (pos i).1 = 0 ∧ a i = m by
+    obtain ⟨i, hi, he⟩ := h
+    exact ⟨i, ⟨hi, he⟩, fun _ ⟨hj, hx⟩ => on_axis hj hi (hx.trans he.symm)⟩
+  by_contra hm
+  let S := {i | (pos i).1 = 0 ∧ a i ≤ m}
+  have hin : Set.InjOn a S := fun _ hi _ hj => on_axis hi.1 hj.1
+  have sub : a '' S ⊆ Set.Iic m := Set.image_subset_iff.2 fun _ hi => hi.2
+  obtain ⟨B, hB⟩ := (Set.Finite.of_finite_image ((Set.finite_Iic m).subset sub) hin).bddAbove
+  have block (i : ℕ) : ∃ j < vertex (B+i),
+      Collinear (pos j) (pos (vertex (B+i))) ∧ a j = m := by
+    by_contra! h
+    have hv : vertex (B+i) ≤ B := hB (a := vertex (B+i))
+      ⟨by rw [vert_pos], by rw [a_eq]; exact Nat.sInf_le h⟩
+    have := len_ge (B+i)
+    unfold vertex at hv
+    omega
+  choose j hj hc using block
+  have geom (i : ℕ) := blocker_geom (hj i) (hc i).1 (fun h => hm ⟨j i, h, (hc i).2⟩)
+  have inj {x y : ℕ} (h : Collinear (pos (j x)) (pos (j y))) : x = y := by
+    have eq := same h ((hc x).2.trans (hc y).2.symm)
+    have hx := geom x
+    rw [eq] at hx
+    have := geom y
+    omega
+  apply no_blockers B (fun i => (pos (j i)).1.toNat) (fun i => (pos (j i)).2.toNat)
+  · intro x y h
+    dsimp only at h
+    have := geom x
+    have := geom y
+    exact inj (Or.inr (Or.inl (by omega)))
+  · intro x y h
+    dsimp only at h
+    have := geom x
+    have := geom y
+    exact inj (Or.inl (by omega))
+  · intro i
+    have := geom i
+    omega
 
 end OMA.S_oeis_a296344
 

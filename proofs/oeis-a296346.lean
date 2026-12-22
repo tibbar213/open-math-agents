@@ -1,359 +1,259 @@
 import OMAStatements.S_oeis_a296346
-import Mathlib
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a296344.lean
 
-/- The same greedy rule applies to each of the three axial spokes of A274820.
-   R encodes forbidden pairs of positions, including every pair on the chosen spoke. -/
-namespace Spoke
+namespace OMA.S_oeis_a296346
 
-theorem mex_rules (R : ℕ → ℕ → Prop) (tab : ℕ → List ℕ)
-    (base : tab 0 = [])
-    (step : ∀ n, tab (n+1) = tab n ++ [sInf {v : ℕ | ∀ j < n, R j n → (tab n).getD j 0 ≠ v}])
-    : let a := fun i => (tab (i+1)).getD i 0
-      (∀ i j, i < j → R i j → a i ≠ a j) ∧
-      (∀ j m, m < a j → ∃ i < j, R i j ∧ a i = m) := by
-  classical
-  dsimp only
-  have len (n : ℕ) : (tab n).length = n := by
-    induction n with
-    | zero => simp [base]
-    | succ n ih => rw [step]; simp [ih]
-  have stable (i n : ℕ) (h : i < n) : (tab n).getD i 0 = (tab (i+1)).getD i 0 := by
-    induction n with
-    | zero => omega
-    | succ n ih =>
-      by_cases hi : i = n
-      · subst i; rfl
-      · grind
-  have rules (j : ℕ) :
-      (∀ i < j, R i j → (tab (i+1)).getD i 0 ≠ (tab (j+1)).getD j 0) ∧
-      (∀ m < (tab (j+1)).getD j 0, ∃ i < j, R i j ∧ (tab (i+1)).getD i 0 = m) := by
-    let S : Set ℕ := {v | ∀ k < j, R k j → (tab j).getD k 0 ≠ v}
-    have hex : S.Nonempty := by
-      refine ⟨(Finset.range j).sup (fun k => (tab j).getD k 0) + 1, ?_⟩
-      intro k hk _
-      have hle := Finset.le_sup (f := fun b => (tab j).getD b 0) (Finset.mem_range.mpr hk)
-      omega
-    have endval : (tab (j+1)).getD j 0 = sInf S := by grind
-    rw [endval]
-    constructor
-    · intro i hi hr
-      rw [← stable i j hi]
-      exact (show sInf S ∈ S from Nat.sInf_mem hex) i hi hr
-    · intro m hm
-      by_contra! hn
-      have good : m ∈ S := by grind
-      exact (Nat.not_lt_of_ge (Nat.sInf_le good)) hm
-  exact ⟨fun i j hi hr => (rules j).1 i hi hr, fun j => (rules j).2⟩
+private theorem moves_succ (k : ℕ) : moves (k + 1) = moves k ++ ringMoves (k + 1) := by
+  simp [moves, List.range_succ, List.flatMap_append]
 
-theorem unique_iff_hits (R : ℕ → ℕ → Prop) (tab : ℕ → List ℕ)
-    (base : tab 0 = [])
-    (step : ∀ n, tab (n+1) = tab n ++ [sInf {v : ℕ | ∀ j < n, R j n → (tab n).getD j 0 ≠ v}])
-    (line : ℕ → Prop) (related : ∀ i j, line i → line j → R i j) (m : ℕ) :
-    (∃! i, line i ∧ (tab (i+1)).getD i 0 = m) ↔
-    (∃ i, line i ∧ (tab (i+1)).getD i 0 = m) := by
-  classical
-  refine ⟨ExistsUnique.exists, ?_⟩
-  have diff := (mex_rules R tab base step).1
-  rintro ⟨i, hi, hm⟩
-  refine ⟨i, ⟨hi,hm⟩, ?_⟩
-  rintro j ⟨hj,hv⟩
-  rcases lt_trichotomy j i with h | h | h
-  · grind
-  · exact h
-  · grind
-
-end Spoke
-
-namespace Spoke
-
-/-- A set of blocking queens indexed by the blocked signed radii cannot nearly
-    fill all three coordinate projections throughout the concentric hexagons. -/
-theorem projection_budget (D A : Finset ℤ) (hA : A ⊆ D) (K : ℕ)
-    (bounded : ∀ t ∈ D, t.natAbs ≤ K)
-    (x y z : ℤ → ℤ)
-    (inside : ∀ f ∈ [x,y,z], ∀ i ∈ A, f i ∈ D)
-    (one : ∀ f ∈ [x,y,z], Set.InjOn f ↑A)
-    (shell : ∀ i ∈ A, (x i).natAbs + (y i).natAbs + (z i).natAbs = 2*i.natAbs) :
-    ∑ i ∈ D, i.natAbs ≤ 3 * (D.card - A.card) * K := by
-  classical
-  let W := ∑ i ∈ D, i.natAbs
-  let loss := (D.card - A.card)*K
-  have proj (f : ℤ → ℤ) (hf : f ∈ [x,y,z]) :
-      W ≤ (∑ i ∈ A, (f i).natAbs) + loss := by
-    have sub : A.image f ⊆ D := Finset.image_subset_iff.mpr (inside f hf)
-    have eqc : (A.image f).card = A.card := Finset.card_image_of_injOn (one f hf)
-    have cap : ∑ i ∈ D \ A.image f, i.natAbs ≤ (D.card - A.card)*K := by
-      calc
-        _ ≤ ∑ _i ∈ D \ A.image f, K :=
-          Finset.sum_le_sum fun i hi => bounded i (Finset.mem_sdiff.mp hi).1
-        _ = _ := by simp [Finset.card_sdiff_of_subset sub,eqc]
-    have cover := Finset.sum_sdiff sub (f := Int.natAbs)
-    rw [Finset.sum_image (one f hf)] at cover
-    dsimp [W,loss]
-    omega
-  have px := proj x (by simp)
-  have py := proj y (by simp)
-  have pz := proj z (by simp)
-  have cost : (∑ i ∈ A, (x i).natAbs) + (∑ i ∈ A, (y i).natAbs) + (∑ i ∈ A, (z i).natAbs)
-      = 2 * ∑ i ∈ A, i.natAbs := by
-    rw [← Finset.sum_add_distrib, ← Finset.sum_add_distrib, Finset.mul_sum]
-    exact Finset.sum_congr rfl shell
-  have cap : (∑ i ∈ A, i.natAbs) ≤ W := Finset.sum_le_sum_of_subset_of_nonneg hA (by intros; omega)
-  change W ≤ _
-  rw [Nat.mul_assoc]
-  change W ≤ 3*loss
-  omega
-
-theorem hex_weight (q r : ℤ) :
-    q.natAbs + r.natAbs + (q+r).natAbs = 2 * max q.natAbs (max r.natAbs (q+r).natAbs) := by
-  omega
-
-end Spoke
-
-namespace Spoke
-/-- The total radial weight in the interval is already too large for m exceptions. -/
-theorem heavy_interval (m : ℕ) : ∃ K : ℕ,
-    3*m*K < ∑ i ∈ Finset.Icc (-(K:ℤ)) (K:ℤ), i.natAbs := by
-  let B := 6*m+1
-  let K := 2*B
-  let T := Finset.Icc (B:ℤ) (K:ℤ)
-  have sub : T ⊆ Finset.Icc (-(K:ℤ)) (K:ℤ) := by grind
-  have card : T.card = B+1 := by simp [T,K,Int.card_Icc]; omega
-  have lower : B*(B+1) ≤ ∑ z ∈ T,z.natAbs := by
-    calc
-      _ = ∑ _z ∈ T,B := by simp [card,Nat.mul_comm]
-      _ ≤ _ := Finset.sum_le_sum fun z hz => by grind
-  have le := Finset.sum_le_sum_of_subset_of_nonneg (f := Int.natAbs) sub (by intros; omega)
-  refine ⟨K,?_⟩
-  dsimp [K,B] at *
-  nlinarith
-end Spoke
--- Requires Spoke.projection_budget, Spoke.hex_weight and Spoke.heavy_interval.
-namespace Spoke
-
-abbrev radius (x y : ℤ) := max x.natAbs (max y.natAbs (x+y).natAbs)
-abbrev aligned (x y : ℕ → ℤ) (i j : ℕ) :=
-  x i = x j ∨ y i = y j ∨ x i + y i = x j + y j
-
-theorem cover (x y : ℕ → ℤ) (c : ℕ → ℕ)
-    (apart : ∀ i j, i < j → aligned x y i j → c i ≠ c j)
-    (blocked : ∀ j m, m < c j → ∃ i < j, aligned x y i j ∧ c i = m)
-    (order : Monotone fun i => radius (x i) (y i))
-    (visit : ∀ t : ℤ, ∃ i, x i = t ∧ y i = 0) (m : ℕ) :
-    ∃ i, y i = 0 ∧ c i = m := by
-  classical
-  by_contra! missing
-  choose v vx vy using visit
-  have eqidx {i j} (hr : aligned x y i j) (hc : c i = c j) : i=j := by grind
-  obtain ⟨K,heavy⟩ := heavy_interval m
-  let D := Finset.Icc (-(K:ℤ)) (K:ℤ)
-  let A := D.filter fun t => m < c (v t)
-  have sub : A ⊆ D := Finset.filter_subset _ _
-  have deficit : D.card-A.card ≤ m := by
-    rw [← Finset.card_sdiff_of_subset sub]
-    apply le_trans (Finset.card_le_card_of_injOn (fun t => c (v t)) (t := Finset.range m) ?_ ?_)
-    · simp
-    · intro t ht
-      obtain ⟨hd,ha⟩ := Finset.mem_sdiff.mp ht
-      have hc := missing (v t) (vy t)
-      have hsmall : ¬ m < c (v t) := fun h => ha (Finset.mem_filter.mpr ⟨hd,h⟩)
-      grind
-    · intro a _ b _ he
-      have h := eqidx (i := v a) (j := v b) (Or.inr (Or.inl ((vy a).trans (vy b).symm))) he
-      grind
-  have has (t : ℤ) (ht : t ∈ A) : ∃ j < v t, aligned x y j (v t) ∧ c j = m :=
-    blocked (v t) m (Finset.mem_filter.mp ht).2
-  let w (t : ℤ) := if ht : t ∈ A then (has t ht).choose else 0
-  have spec (t : ℤ) (ht : t ∈ A) : w t < v t ∧ aligned x y (w t) (v t) ∧ c (w t)=m := by grind
-  have data' (t : ℤ) (ht : t ∈ A) :
-      (x (w t) = t ∨ x (w t)+y (w t) = t) ∧ radius (x (w t)) (y (w t)) = t.natAbs := by
-    obtain ⟨h,hr,hc⟩ := spec t ht
-    have hn : y (w t) ≠ 0 := fun hy => missing _ hy hc
-    have radial := order h.le
-    simp only [vx,vy,add_zero,radius,Int.natAbs_zero,zero_le, max_eq_right] at radial
-    have side : x (w t) = t ∨ x (w t)+y (w t) = t := by grind
-    refine ⟨side,?_⟩
-    unfold radius at *
-    rcases side with h|h <;> omega
-  have recover {a b : ℤ} (ha : a ∈ A) (hb : b ∈ A) (he : w a = w b) : a=b := by
-    obtain ⟨sa,ra⟩ := data' a ha
-    obtain ⟨sb,rb⟩ := data' b hb
-    rw [he] at sa ra
-    unfold radius at ra rb
-    omega
-  let X := fun t => x (w t)
-  let Y := fun t => y (w t)
-  let Z := fun t => x (w t) + y (w t)
-  have pack := projection_budget D A sub K (fun t ht => by
-    have h := Finset.mem_Icc.mp ht; omega) X Y Z
-  have inside : ∀ f ∈ [X,Y,Z], ∀ t ∈ A, f t ∈ D := by
-    intro f hf t ht
-    have rad := (data' t ht).2
-    have bounds := Finset.mem_Icc.mp (sub ht)
-    simp only [List.mem_cons,List.not_mem_nil,or_false] at hf
-    apply Finset.mem_Icc.mpr
-    unfold radius at rad
-    rcases hf with rfl|rfl|rfl <;> dsimp [X,Y,Z] <;> omega
-  have one : ∀ f ∈ [X,Y,Z], Set.InjOn f ↑A := by
-    intro f hf a ha b hb he
-    apply recover ha hb
-    apply eqidx _ ((spec a ha).2.2.trans (spec b hb).2.2.symm)
-    simp only [List.mem_cons,List.not_mem_nil,or_false] at hf
-    rcases hf with rfl|rfl|rfl
-    · exact Or.inl he
-    · exact Or.inr (Or.inl he)
-    · exact Or.inr (Or.inr he)
-  have h := pack inside one (fun t ht => (hex_weight _ _).trans (congrArg (2*·) (data' t ht).2))
-  have hx := Nat.mul_le_mul_right K (Nat.mul_le_mul_left 3 deficit)
-  exact (Nat.not_lt_of_ge (h.trans hx)) heavy
-
-end Spoke
-namespace SpokeExact
-open OMA.S_oeis_a296346
-private theorem unfold_moves (k : ℕ) : moves (k+1) = moves k ++ ringMoves (k+1) := by
-  simp [moves,List.range_succ]
-
-private theorem ring_len (k : ℕ) : (ringMoves (k+1)).length = 6*(k+1) := by
-  simp [ringMoves]; omega
-
-private theorem long_enough (n : ℕ) : n < (moves n).length := by
-  induction n with
-  | zero => simp [moves]
-  | succ n ih => rw [unfold_moves,List.length_append,ring_len]; omega
-
-private theorem length_mono : Monotone fun k => (moves k).length := by
-  apply monotone_nat_of_le_succ
-  intro n
-  rw [unfold_moves,List.length_append]
-  omega
-
-private theorem stable_prefix (n : ℕ) {a b : ℕ} (h : a ≤ b) (hn : n ≤ (moves a).length) :
-    (moves b).take n = (moves a).take n := by
-  induction b, h using Nat.le_induction with
-  | base => rfl
-  | succ b hab ih =>
-    rw [unfold_moves,List.take_append_of_le_length (le_trans hn (length_mono hab)),ih]
-
-private theorem pos_prefix (k n : ℕ) (h : n ≤ (moves k).length) : pos n = ((moves k).take n).sum := by
-  unfold pos
-  by_cases hk : k ≤ n
-  · rw [stable_prefix n hk h]
-  · rw [stable_prefix n (by omega : n ≤ k) (long_enough n).le]
-
-private theorem ring_sum (k : ℕ) : (ringMoves (k+1)).sum = ((1:ℤ),(-1:ℤ)) := by
-  apply Prod.ext <;> simp [ringMoves,List.sum_replicate] <;> omega
-
-private theorem start_sum (k : ℕ) : (moves k).sum = ((k:ℤ)+1,-(k:ℤ)) := by
+private theorem len_ge (k : ℕ) : k + 1 ≤ (moves k).length := by
   induction k with
-  | zero => simp [moves]
-  | succ k ih => rw [unfold_moves,List.sum_append,ih,ring_sum]; ext <;> simp <;> omega
-
-private theorem local_pos (k s : ℕ) (hs : s ≤ 6*(k+1)) :
-    pos ((moves k).length+s) = ((k:ℤ)+1,-(k:ℤ)) + ((ringMoves (k+1)).take s).sum := by
-  rw [pos_prefix (k+1) _ (by rw [unfold_moves,List.length_append,ring_len];omega),
-      unfold_moves,List.take_append,List.take_of_length_le (by omega),Nat.add_sub_cancel_left,
-      List.sum_append,start_sum]
-
-private def rad (p : ℤ × ℤ) := max p.1.natAbs (max p.2.natAbs (p.1+p.2).natAbs)
-
-private theorem take_segment (k s : ℕ) (d : ℤ × ℤ) (rest : List (ℤ × ℤ)) :
-    ((List.replicate k d ++ rest).take s).sum =
-      if s ≤ k then s • d else k • d + (rest.take (s-k)).sum := by
-  by_cases h : s ≤ k
-  · rw [if_pos h,List.take_append_of_le_length (by simpa),List.take_replicate,min_eq_left h,List.sum_replicate]
-  · rw [if_neg h,List.take_append,List.take_of_length_le (by simp;omega),List.sum_append,List.sum_replicate,List.length_replicate]
-
-private theorem short_segment (k s : ℕ) (d : ℤ × ℤ) (rest : List (ℤ × ℤ)) (hs : s ≤ k) :
-    ((List.replicate k d ++ rest).take s).sum = s • d := by rw [take_segment,if_pos hs]
-
-private theorem full_segment (k s : ℕ) (d : ℤ × ℤ) (rest : List (ℤ × ℤ)) (hs : k < s) :
-    ((List.replicate k d ++ rest).take s).sum = k • d + (rest.take (s-k)).sum := by
-  rw [take_segment,if_neg (by omega)]
-
-private theorem on_ring (k s : ℕ) (hs : s < 6*(k+1)) :
-    rad (pos ((moves k).length+s)) = k+1 := by
-  rw [local_pos k s (by omega)]
-  rcases (show s ≤ k ∨ (k<s ∧ s≤k+(k+1)) ∨ (k+(k+1)<s ∧ s≤k+2*(k+1)) ∨
-      (k+2*(k+1)<s ∧ s≤k+3*(k+1)) ∨ (k+3*(k+1)<s ∧ s≤k+4*(k+1)) ∨
-      (k+4*(k+1)<s ∧ s≤k+5*(k+1)) by omega) with h|⟨h,g⟩|⟨h,g⟩|⟨h,g⟩|⟨h,g⟩|⟨h,g⟩
-  all_goals simp (disch := omega) [rad,ringMoves,short_segment,full_segment] <;> omega
-
-private theorem corner (k : ℕ) :
-    pos ((moves k).length+k) = ((k:ℤ)+1,0) ∧
-    pos ((moves k).length+(k+(k+1))) = (0,(k:ℤ)+1) ∧
-    pos ((moves k).length+(k+2*(k+1))) = (-((k:ℤ)+1),(k:ℤ)+1) ∧
-    pos ((moves k).length+(k+3*(k+1))) = (-((k:ℤ)+1),0) ∧
-    pos ((moves k).length+(k+4*(k+1))) = (0,-((k:ℤ)+1)) ∧
-    pos ((moves k).length+(k+5*(k+1))) = ((k:ℤ)+1,-((k:ℤ)+1)) := by
-  repeat' apply And.intro
-  all_goals rw [local_pos k _ (by omega)]
-  all_goals apply Prod.ext <;> simp (disch := omega) [ringMoves,short_segment,full_segment] <;> omega
-
-private theorem locate (n : ℕ) (hn : 0 < n) : ∃ k, (moves k).length ≤ n ∧ n < (moves (k+1)).length := by
-  let P := fun k => n < (moves k).length
-  have hex : ∃ k, P k := ⟨n,long_enough n⟩
-  let k := Nat.find hex
-  have hk : P k := Nat.find_spec hex
-  cases h : k with
-  | zero => rw [h] at hk; simp [P,moves] at hk; omega
-  | succ j =>
-    refine ⟨j,?_,by simpa [h,P] using hk⟩
-    have small := Nat.find_min hex (show j < Nat.find hex by change j < k;omega)
-    dsimp [P] at small
+  | zero => decide
+  | succ k ih =>
+    rw [moves_succ]
+    simp [ringMoves]
     omega
 
-private theorem ring_of_bounds {k n : ℕ} (hlo : (moves k).length ≤ n)
-    (hhi : n < (moves (k+1)).length) : rad (pos n) = k+1 := by
-  have hs : n - (moves k).length < 6*(k+1) := by rw [unfold_moves,List.length_append,ring_len] at hhi; omega
-  simpa [Nat.add_sub_of_le hlo] using on_ring k _ hs
+private theorem take_moves (i k : ℕ) (h : i ≤ (moves k).length) :
+    (moves i).take i = (moves k).take i := by
+  have stab : ∀ d l : ℕ, i ≤ (moves l).length →
+      (moves (l + d)).take i = (moves l).take i := by
+    intro d
+    induction d with
+    | zero => simp
+    | succ d ih =>
+      intro l hl
+      rw [Nat.add_succ, moves_succ, List.take_append_of_le_length]
+      · exact ih l hl
+      · have hp : (moves (l + d)).take i = (moves l).take i := ih l hl
+        have := congrArg List.length hp
+        simp only [List.length_take] at this
+        omega
+  rcases le_total i k with hi | hk
+  · simpa [Nat.add_sub_of_le hi] using (stab (k-i) i (by have := len_ge i; omega)).symm
+  · simpa [Nat.add_sub_of_le hk] using stab (i-k) k h
 
-private theorem outward : Monotone fun n => rad (pos n) := by
-  intro i j hij
-  by_cases hz : i=0
-  · subst i; simp [rad,pos]
-  obtain ⟨a,al,ah⟩ := locate i (by omega)
-  obtain ⟨b,bl,bh⟩ := locate j (by omega)
-  change rad (pos i) ≤ rad (pos j)
-  rw [ring_of_bounds al ah,ring_of_bounds bl bh]
-  by_contra! h
-  have hx : (moves (b+1)).length ≤ (moves a).length := length_mono (show b+1 ≤ a by omega)
-  omega
+private theorem moves_sum (k : ℕ) : (moves k).sum = ((k : ℤ) + 1, -(k : ℤ)) := by
+  induction k with
+  | zero => decide
+  | succ k ih =>
+    rw [moves_succ]
+    simp [ringMoves, List.sum_append, ih]; omega
 
+private theorem ring_eq (k : ℕ) : ringMoves (k+1) =
+    List.replicate k (0,1) ++ List.replicate (k+1) (-1,1) ++
+    List.replicate (k+1) (-1,0) ++ List.replicate (k+1) (0,-1) ++
+    List.replicate (k+1) (1,-1) ++ List.replicate (k+2) (1,0) := by
+  simp only [ringMoves, Nat.add_sub_cancel]
+  simp only [show k + 2 = (k+1) + 1 by omega, List.replicate_add]
+  simp only [List.append_assoc]
+  rfl
 
-theorem result : type_of% @OMA.S_oeis_a296346.main := by
-  intro m
-  let X := fun i => (pos i).1
-  let Y := fun i => (pos i).2
-  let line := fun i => Y i = 0
-  have relation (i j : ℕ) : Spoke.aligned X Y i j ↔ OMA.S_oeis_a296346.Collinear (pos i) (pos j) := by
-    dsimp [Spoke.aligned,X,Y,OMA.S_oeis_a296346.Collinear] <;> omega
-  have visit : ∀ t : ℤ, ∃ i, X i = t ∧ Y i = 0 := by
-    intro t
-    cases t with
-    | ofNat n =>
-      cases n with
-      | zero => exact ⟨0,by simp [X,Y,pos,moves]⟩
-      | succ k =>
-        refine ⟨(moves k).length+k, ?_⟩
-        simp [X,Y,(corner k).1] <;> omega
-    | negSucc k =>
-      refine ⟨(moves k).length+(k+3*(k+1)), ?_⟩
-      simp [X,Y,(corner k).2.2.2.1] <;> omega
-  have ord : Monotone fun i => Spoke.radius (X i) (Y i) := by
-    have ident (i : ℕ) : Spoke.radius (X i) (Y i) = rad (pos i) := by rfl
-    intro i j hij
-    change Spoke.radius (X i) (Y i) ≤ Spoke.radius (X j) (Y j)
-    rw [ident,ident]
-    exact outward hij
-  have rules := Spoke.mex_rules (fun i j => OMA.S_oeis_a296346.Collinear (pos i) (pos j)) tab rfl (fun _ => rfl)
-  have occurs := Spoke.cover X Y a (fun i j h hr => rules.1 i j h ((relation i j).mp hr))
-    (fun j k h => by
-      obtain ⟨i,hi,hr,hc⟩ := rules.2 j k h
-      exact ⟨i,hi,(relation i j).mpr hr,hc⟩) ord visit m
-  have unique := (Spoke.unique_iff_hits (fun i j => OMA.S_oeis_a296346.Collinear (pos i) (pos j)) tab rfl
-    (fun _ => rfl) line (fun i j hi hj => (relation i j).mp (Or.inr (Or.inl ((show Y i = 0 from hi).trans (show Y j = 0 from hj).symm)))) m).2 occurs
-  simpa [line,Y,a] using unique
+-- Each capped length counts the steps taken along one side of the ring.
+private theorem ring_take (k t : ℕ) :
+    let u := min t k
+    let v := min (t-k) (k+1)
+    let w := min (t-k-(k+1)) (k+1)
+    let x := min (t-k-(k+1)-(k+1)) (k+1)
+    let y := min (t-k-(k+1)-(k+1)-(k+1)) (k+1)
+    let z := min (t-k-(k+1)-(k+1)-(k+1)-(k+1)) (k+2)
+    ((ringMoves (k+1)).take t).sum =
+      (-(v : ℤ) - (w : ℤ) + (y : ℤ) + (z : ℤ),
+        (u : ℤ) + (v : ℤ) - (x : ℤ) - (y : ℤ)) := by
+  simp [ring_eq, List.take_append, List.sum_append]
+  constructor <;> ring
 
-end SpokeExact
+private def vertex (k : ℕ) := (moves k).length + k
 
-theorem OMA.solution : type_of% @OMA.S_oeis_a296346.main := SpokeExact.result
+private theorem pos_ring (k j : ℕ) (hj : j ≤ (moves (k+1)).length)
+    (hl : (moves k).length ≤ j) :
+    pos j = ((k : ℤ)+1, -(k : ℤ)) + ((ringMoves (k+1)).take (j-(moves k).length)).sum := by
+  unfold pos
+  rw [take_moves j (k+1) hj, moves_succ, List.take_append,
+    List.take_of_length_le hl, List.sum_append, moves_sum]
+
+private theorem vert_le (k : ℕ) : vertex k ≤ (moves (k+1)).length := by
+  rw [moves_succ, ring_eq]
+  simp [vertex]
+
+private theorem vert_pos (k : ℕ) : pos (vertex k) = ((k : ℤ)+1, 0) := by
+  rw [pos_ring k _ (vert_le k) (by simp [vertex]), ring_take]
+  simp only [vertex, Nat.add_sub_cancel_left, Prod.mk_add_mk, Prod.mk.injEq]
+  constructor <;> omega
+
+private theorem earlier_bound (k : ℕ) {j : ℕ} (hj : j < (moves k).length) :
+    (pos j).1 ≤ (k : ℤ) ∧ (pos j).1 + (pos j).2 ≤ (k : ℤ) := by
+  induction k with
+  | zero =>
+    have : j = 0 := by change j < 1 at hj; omega
+    subst j
+    decide
+  | succ k ih =>
+    by_cases h : j < (moves k).length
+    · have := ih h
+      omega
+    · rw [pos_ring k j (by omega) (by omega), ring_take]
+      simp only [Prod.mk_add_mk]
+      have upper : j - (moves k).length ≤ 6*k+5 := by
+        rw [moves_succ, ring_eq] at hj
+        simp at hj
+        omega
+      generalize j - (moves k).length = t at upper ⊢
+      constructor
+      · by_cases ht : t ≤ k + 4*(k+1)
+        · have hz : t-k-(k+1)-(k+1)-(k+1)-(k+1) = 0 := by omega
+          simp only [hz, Nat.zero_min, Nat.cast_zero, add_zero]
+          omega
+        · have hv : min (t-k) (k+1) = k+1 := by omega
+          have hw : min (t-k-(k+1)) (k+1) = k+1 := by omega
+          rw [hv, hw]
+          omega
+      · by_cases ht : t ≤ k + 4*(k+1)
+        · have hz : t-k-(k+1)-(k+1)-(k+1)-(k+1) = 0 := by omega
+          simp only [hz, Nat.zero_min, Nat.cast_zero, add_zero]
+          omega
+        · have hw : min (t-k-(k+1)) (k+1) = k+1 := by omega
+          have hx : min (t-k-(k+1)-(k+1)) (k+1) = k+1 := by omega
+          rw [hw, hx]
+          omega
+
+-- Earlier rings cannot meet either transverse line through the vertex.
+private theorem blocker_geom {k j : ℕ} (hj : j < vertex k)
+    (hc : Collinear (pos j) (pos (vertex k))) (hq : (pos j).2 ≠ 0) :
+    (pos j).1 = (k : ℤ)+1 ∧ (pos j).2 ≤ 0 ∧ 0 ≤ (pos j).1 + (pos j).2 := by
+  unfold Collinear at hc
+  rw [vert_pos] at hc
+  simp only [add_zero] at hc
+  by_cases hl : j < (moves k).length
+  · have := earlier_bound k hl
+    rcases hc with h | h | h <;> omega
+  · have hp := pos_ring k j (by have := vert_le k; omega) (by omega)
+    rw [ring_take] at hp
+    have ht : j - (moves k).length < k := by unfold vertex at hj; omega
+    simp only [Nat.sub_eq_zero_of_le ht.le, Nat.zero_sub, Nat.zero_min, Nat.cast_zero,
+      Prod.mk_add_mk, min_eq_left ht.le] at hp
+    rw [hp]
+    dsimp only
+    omega
+
+private theorem tab_len (n : ℕ) : (tab n).length = n := by
+  induction n with
+  | zero => rfl
+  | succ n ih => simp [tab, ih]
+
+private theorem tab_get {j n : ℕ} (hj : j < n) : (tab n).getD j 0 = a j := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    by_cases h : j < n
+    · rw [tab, List.getD_append _ _ _ _ (by simpa [tab_len] using h)]
+      exact ih h
+    · have : j = n := by omega
+      subst j
+      rfl
+
+private theorem a_eq (n : ℕ) :
+    a n = sInf {m : ℕ | ∀ j < n, Collinear (pos j) (pos n) → a j ≠ m} := by
+  change (tab (n+1)).getD n 0 = _
+  rw [tab, List.getD_append_right _ _ _ _ (by simp [tab_len])]
+  simp only [tab_len, Nat.sub_self, List.getD_cons_zero]
+  congr 1
+  ext m
+  exact ⟨fun h j hj hc => tab_get hj ▸ h j hj hc,
+    fun h j hj hc => (tab_get hj).symm ▸ h j hj hc⟩
+
+open Finset BigOperators
+
+private theorem same {i j : ℕ} (hc : Collinear (pos i) (pos j)) (he : a i = a j) : i = j := by
+  have forward (k l : ℕ) (hkl : k < l) (h : Collinear (pos k) (pos l)) : a k ≠ a l := by
+    rw [a_eq l]
+    refine Nat.sInf_mem (s := {m : ℕ | ∀ t < l, Collinear (pos t) (pos l) → a t ≠ m})
+      ⟨(∑ t ∈ range l, a t) + 1, ?_⟩ k hkl h
+    intro t ht _
+    have := single_le_sum (f := a) (fun _ _ => Nat.zero_le _) (mem_range.mpr ht)
+    omega
+  rcases lt_trichotomy i j with h | h | h
+  · exact (forward i j h hc he).elim
+  · exact h
+  · exact (forward j i h (by unfold Collinear at *; omega) he.symm).elim
+
+-- The least possible sum of n distinct naturals is 0 + ... + (n-1).
+private theorem initial_sum (s : Finset ℕ) : (∑ i ∈ range s.card, i) ≤ ∑ i ∈ s, i := by
+  induction s using Finset.induction_on_max with
+  | empty => simp
+  | insert a s hs ih =>
+    have ha : a ∉ s := fun h => (hs a h).false
+    have h : s.card ≤ a := (card_le_card (show s ⊆ range a from
+      fun i hi => mem_range.mpr (hs i hi))).trans_eq (card_range a)
+    rw [card_insert_of_notMem ha, sum_insert ha, sum_range_succ]
+    omega
+
+-- Each coordinate needs a full triangular sum, but together they only
+-- have one triangular sum plus a fixed linear allowance.
+private theorem no_blockers (B : ℕ) (f g : ℕ → ℕ)
+    (hf : Function.Injective f) (hg : Function.Injective g)
+    (hfg : ∀ i, f i + g i = B+i+1) : False := by
+  let T := 2*B+4
+  have bound (u : ℕ → ℕ) (hu : Function.Injective u) :
+      (∑ i ∈ range T, i) ≤ ∑ i ∈ range T, u i := by
+    have h := initial_sum ((range T).image u)
+    rw [card_image_of_injective _ hu, card_range, sum_image hu.injOn] at h
+    exact h
+  have h := Nat.add_le_add (bound f hf) (bound g hg)
+  rw [← sum_add_distrib (f := f) (g := g)] at h
+  simp_rw [hfg, show ∀ i, B+i+1 = B+1+i by omega] at h
+  rw [sum_add_distrib, sum_const, card_range, nsmul_eq_mul] at h
+  have ht := sum_range_id_mul_two T
+  rw [show T-1 = 2*B+3 from rfl] at ht
+  have hp : 0 < T := by unfold T; omega
+  nlinarith only [ht, hp, h]
+
+private theorem on_axis {i j : ℕ} (hi : (pos i).2 = 0) (hj : (pos j).2 = 0)
+    (he : a i = a j) : i = j := same (Or.inl (hi.trans hj.symm)) he
+
+private theorem spoke_permutation (m : ℕ) : ∃! i, (pos i).2 = 0 ∧ a i = m := by
+  classical
+  suffices h : ∃ i, (pos i).2 = 0 ∧ a i = m by
+    obtain ⟨i, hi, he⟩ := h
+    exact ⟨i, ⟨hi, he⟩, fun _ ⟨hj, hx⟩ => on_axis hj hi (hx.trans he.symm)⟩
+  by_contra hm
+  let S := {i | (pos i).2 = 0 ∧ a i ≤ m}
+  have hin : Set.InjOn a S := fun _ hi _ hj => on_axis hi.1 hj.1
+  have sub : a '' S ⊆ Set.Iic m := Set.image_subset_iff.2 fun _ hi => hi.2
+  obtain ⟨B, hB⟩ := (Set.Finite.of_finite_image ((Set.finite_Iic m).subset sub) hin).bddAbove
+  have block (i : ℕ) : ∃ j < vertex (B+i),
+      Collinear (pos j) (pos (vertex (B+i))) ∧ a j = m := by
+    by_contra! h
+    have hv : vertex (B+i) ≤ B := hB (a := vertex (B+i))
+      ⟨by rw [vert_pos], by rw [a_eq]; exact Nat.sInf_le h⟩
+    have := len_ge (B+i)
+    unfold vertex at hv
+    omega
+  choose j hj hc using block
+  have geom (i : ℕ) := blocker_geom (hj i) (hc i).1 (fun h => hm ⟨j i, h, (hc i).2⟩)
+  have inj {x y : ℕ} (h : Collinear (pos (j x)) (pos (j y))) : x = y := by
+    have eq := same h ((hc x).2.trans (hc y).2.symm)
+    have hx := geom x
+    rw [eq] at hx
+    have := geom y
+    omega
+  apply no_blockers B (fun i => (-(pos (j i)).2).toNat)
+    (fun i => ((pos (j i)).1 + (pos (j i)).2).toNat)
+  · intro x y h
+    dsimp only at h
+    have := geom x
+    have := geom y
+    exact inj (Or.inl (by omega))
+  · intro x y h
+    dsimp only at h
+    have := geom x
+    have := geom y
+    exact inj (Or.inr (Or.inr (by omega)))
+  · intro i
+    have := geom i
+    omega
+
+end OMA.S_oeis_a296346
+
+theorem OMA.solution : type_of% @OMA.S_oeis_a296346.main :=
+  OMA.S_oeis_a296346.spoke_permutation

@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a296348
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a296348.lean
 
 open OMA.S_oeis_a296348
 open scoped BigOperators
@@ -116,64 +117,38 @@ private theorem axis_same {i j : ℕ} (hi : OnAxis (spiral i)) (hj : OnAxis (spi
     (h : greedy i = greedy j) : i = j :=
   same_color h (Or.inr (Or.inr (hi.trans hj.symm)))
 
-private theorem eventual (m : ℕ) : ∃ N : ℕ, ∀ i ≥ N, OnAxis (spiral i) → m ≤ greedy i := by
-  induction m with
-  | zero => exact ⟨0, fun _ _ _ => Nat.zero_le _⟩
-  | succ m ih =>
-    obtain ⟨N, hN⟩ := ih
-    by_cases h : ∃ i, OnAxis (spiral i) ∧ greedy i = m
-    · obtain ⟨k, hk, hm⟩ := h
-      refine ⟨max N (k + 1), fun i hi hz => ?_⟩
-      have hl := hN i (by omega) hz
-      by_contra! he
-      have := axis_same hz hk (by omega)
-      omega
-    · exact ⟨N, fun i hi hz => by
-        have := hN i hi hz
-        by_contra! he
-        exact h ⟨i, hz, by omega⟩⟩
+open Finset
 
-private theorem blockers (m N : ℕ)
-    (hN : ∀ i ≥ N, OnAxis (spiral i) → m ≤ greedy i)
-    (hm : ¬ ∃ i, OnAxis (spiral i) ∧ greedy i = m) :
-    ∀ r ≥ N + 1, ∃ j, greedy j = m ∧ (spiral j).2 = (r : ℤ) ∧
-      -(r : ℤ) < (spiral j).1 ∧ (spiral j).1 ≤ 0 := by
-  intro r hr
-  let i := shellStart r + (3 * r - 1)
-  have hi : OnAxis (spiral i) := by
-    simp [i, at_corner (by omega : 0 < r), OnAxis]
-  have hl := hN i (by have := shell_ge r; dsimp [i]; omega) hi
-  have he : ¬ Eligible greedy i m := by
-    intro he
-    exact hm ⟨i, hi, le_antisymm ((greedy_least i).2 he) hl⟩
-  unfold Eligible at he
-  push Not at he
-  obtain ⟨j, hj, ha, hc⟩ := he
-  exact ⟨j, hc, before_corner (by omega) hj ha (fun hz => hm ⟨j, hz, hc⟩)⟩
-
--- An injective list of R - A numbers below R omits only A terms of the full sum.
-private theorem sum_lower {A R : ℕ} (hAR : A ≤ R) (f : ℕ → ℕ)
-    (hf : ∀ r ∈ Finset.Ico A R, f r < R)
-    (hinj : Set.InjOn f (Finset.Ico A R : Finset ℕ)) :
-    (∑ r ∈ Finset.range R, r) ≤ (∑ r ∈ Finset.Ico A R, f r) + A * R := by
-  classical
-  let t := (Finset.Ico A R).image f
-  have ht : t ⊆ Finset.range R := by
-    rintro y hy
-    obtain ⟨r, hr, rfl⟩ := Finset.mem_image.mp hy
-    exact Finset.mem_range.mpr (hf r hr)
-  have hc : (Finset.range R \ t).card = A := by
-    rw [Finset.card_sdiff_of_subset ht, Finset.card_range, Finset.card_image_of_injOn hinj,
-      Nat.card_Ico]
+-- The least possible sum of n distinct naturals is 0 + ... + (n-1).
+private theorem initial_sum (s : Finset ℕ) : (∑ i ∈ range s.card, i) ≤ ∑ i ∈ s, i := by
+  induction s using Finset.induction_on_max with
+  | empty => simp
+  | insert a s hs ih =>
+    have ha : a ∉ s := fun h => (hs a h).false
+    have h : s.card ≤ a := (card_le_card (show s ⊆ range a from
+      fun i hi => mem_range.mpr (hs i hi))).trans_eq (card_range a)
+    rw [card_insert_of_notMem ha, sum_insert ha, sum_range_succ]
     omega
-  have hsum : (∑ y ∈ Finset.range R \ t, y) ≤ A * R := by
-    calc
-      _ ≤ ∑ _y ∈ Finset.range R \ t, R :=
-        Finset.sum_le_sum fun y hy => (Finset.mem_range.mp (Finset.mem_sdiff.mp hy).1).le
-      _ = _ := by simp [hc]
-  have hadd := Finset.sum_sdiff (f := fun y : ℕ => y) ht
-  rw [show (∑ y ∈ t, y) = ∑ r ∈ Finset.Ico A R, f r from Finset.sum_image hinj] at hadd
-  omega
+
+-- Each coordinate needs a full triangular sum, but together they only
+-- have one triangular sum plus a fixed linear allowance.
+private theorem no_blockers (B : ℕ) (f g : ℕ → ℕ)
+    (hf : Function.Injective f) (hg : Function.Injective g)
+    (hfg : ∀ i, f i + g i = B+i+1) : False := by
+  let T := 2*B+4
+  have bound (u : ℕ → ℕ) (hu : Function.Injective u) :
+      (∑ i ∈ range T, i) ≤ ∑ i ∈ range T, u i := by
+    have h := initial_sum ((range T).image u)
+    rw [card_image_of_injective _ hu, card_range, sum_image hu.injOn] at h
+    exact h
+  have h := Nat.add_le_add (bound f hf) (bound g hg)
+  rw [← sum_add_distrib (f := f) (g := g)] at h
+  simp_rw [hfg, show ∀ i, B+i+1 = B+1+i by omega] at h
+  rw [sum_add_distrib, sum_const, card_range, nsmul_eq_mul] at h
+  have ht := sum_range_id_mul_two T
+  rw [show T-1 = 2*B+3 from rfl] at ht
+  have hp : 0 < T := by unfold T; omega
+  nlinarith only [ht, hp, h]
 
 theorem OMA.solution : type_of% @OMA.S_oeis_a296348.main := by
   classical
@@ -182,53 +157,44 @@ theorem OMA.solution : type_of% @OMA.S_oeis_a296348.main := by
     obtain ⟨i, hi, hm⟩ := h
     exact ⟨i, ⟨hi, hm⟩, fun j ⟨hj, he⟩ => axis_same hj hi (he.trans hm.symm)⟩
   by_contra hm
-  obtain ⟨N, hN⟩ := eventual m
-  let A := N + 1
-  let R := 8 * A + 1
-  have hAR : A ≤ R := by dsimp [R]; omega
-  let s := Finset.Ico A R
-  choose! k hj using blockers m N hN hm
-  have hk (r : ℕ) (hr : r ∈ s) : greedy (k r) = m ∧ (spiral (k r)).2 = (r : ℤ) ∧
-      -(r : ℤ) < (spiral (k r)).1 ∧ (spiral (k r)).1 ≤ 0 := by
-    exact hj r (Finset.mem_Ico.mp hr).1
-  let x (r : ℕ) := (-(spiral (k r)).1).toNat
-  let z (r : ℕ) := ((spiral (k r)).1 + (spiral (k r)).2).toNat
-  have hx r (hr : r ∈ s) : (x r : ℤ) = -(spiral (k r)).1 := by
-    have := (hk r hr).2.2.2
-    exact Int.toNat_of_nonneg (by omega)
-  have hz r (hr : r ∈ s) : (z r : ℤ) = (spiral (k r)).1 + (spiral (k r)).2 := by
-    obtain ⟨_, hy, hl, _⟩ := hk r hr
-    exact Int.toNat_of_nonneg (by omega)
-  have hsum r (hr : r ∈ s) : x r + z r = r := by
-    have := hx r hr
-    have := hz r hr
-    have := (hk r hr).2.1
+  let S := {j | OnAxis (spiral j) ∧ greedy j ≤ m}
+  have hin : Set.InjOn greedy S := fun _ hi _ hj => axis_same hi.1 hj.1
+  have sub : greedy '' S ⊆ Set.Iic m := Set.image_subset_iff.2 fun _ hi => hi.2
+  obtain ⟨B, hB⟩ := (Set.Finite.of_finite_image ((Set.finite_Iic m).subset sub) hin).bddAbove
+  have block (i : ℕ) : ∃ j, greedy j = m ∧ (spiral j).2 = ((B+i+1 : ℕ) : ℤ) ∧
+      -((B+i+1 : ℕ) : ℤ) < (spiral j).1 ∧ (spiral j).1 ≤ 0 := by
+    let r := B+i+1
+    have hr : 0 < r := Nat.succ_pos _
+    let v := shellStart r + (3*r-1)
+    have he : ¬ Eligible greedy v m := by
+      intro h
+      have hv : v ≤ B := hB (a := v) ⟨by simp [v, at_corner hr, OnAxis], (greedy_least v).2 h⟩
+      have := shell_ge r
+      dsimp [v] at hv
+      omega
+    unfold Eligible at he
+    push Not at he
+    obtain ⟨j, hj, ha, hc⟩ := he
+    exact ⟨j, hc, before_corner hr hj ha (fun hz => hm ⟨j, hz, hc⟩)⟩
+  choose j hj using block
+  have inj {x y : ℕ} (h : Aligned (spiral (j x)) (spiral (j y))) : x = y := by
+    have eq := same_color ((hj x).1.trans (hj y).1.symm) h
+    have hx := (hj x).2
+    rw [eq] at hx
+    have := (hj y).2
     omega
-  have hbound (f : ℕ → ℕ) (hf : ∀ r ∈ s, f r ≤ r) : ∀ r ∈ s, f r < R :=
-    fun r hr => (hf r hr).trans_lt (Finset.mem_Ico.mp hr).2
-  have hinj (f : ℕ → ℕ)
-      (hf : ∀ r ∈ s, ∀ t ∈ s, f r = f t →
-        Aligned (spiral (k r)) (spiral (k t))) :
-      Set.InjOn f (s : Set ℕ) := by
-    intro r hr t ht he
-    have hkrt := same_color ((hk r hr).1.trans (hk t ht).1.symm) (hf r hr t ht he)
-    have h₁ := (hk r hr).2.1
-    rw [hkrt, (hk t ht).2.1] at h₁
-    exact_mod_cast h₁.symm
-  have hxs := sum_lower hAR x (hbound x (fun r hr => by have := hsum r hr; omega))
-    (hinj x (fun r hr t ht he => Or.inl (by have := hx r hr; have := hx t ht; omega)))
-  have hzs := sum_lower hAR z (hbound z (fun r hr => by have := hsum r hr; omega))
-    (hinj z (fun r hr t ht he => Or.inr (Or.inr (by
-      have := hz r hr
-      have := hz t ht
-      omega))))
-  -- Both coordinate lists occupy almost all of the range, but their pointwise
-  -- sums give only one radius per shell.
-  have htotal : (∑ r ∈ s, x r) + (∑ r ∈ s, z r) ≤ ∑ r ∈ Finset.range R, r := by
-    rw [← Finset.sum_add_distrib, Finset.sum_congr rfl hsum]
-    exact Finset.sum_le_sum_of_subset_of_nonneg
-      (fun r hr => Finset.mem_range.mpr (Finset.mem_Ico.mp hr).2) (fun _ _ _ => Nat.zero_le _)
-  have hfull := Finset.sum_range_id_mul_two R
-  change (∑ r ∈ Finset.range R, r) * 2 = R * (8 * A) at hfull
-  have hpos : 0 < A * R := by positivity
-  nlinarith only [hxs, hzs, htotal, hfull, hpos]
+  apply no_blockers B (fun i => (-(spiral (j i)).1).toNat)
+    (fun i => ((spiral (j i)).1 + (spiral (j i)).2).toNat)
+  · intro x y h
+    dsimp only at h
+    have := (hj x).2
+    have := (hj y).2
+    exact inj (Or.inl (by omega))
+  · intro x y h
+    dsimp only at h
+    have := (hj x).2
+    have := (hj y).2
+    exact inj (Or.inr (Or.inr (by omega)))
+  · intro i
+    have := (hj i).2
+    omega
