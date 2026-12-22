@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a269631
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a269631.lean
 import Mathlib
 
 namespace OMA.A269631
@@ -10,11 +11,8 @@ private abbrev width (n : ℕ) : ℕ := (digits n).length
 private theorem width_pos (n : ℕ) : 0 < width n := by
   by_cases hn : n = 0
   · simp [width, digits, hn]
-  · have hne : digits n ≠ [] := by
-      simpa [digits, hn] using (Nat.digits_ne_nil_iff_ne_zero.mpr hn : Nat.digits 10 n ≠ [])
-    cases hd : digits n with
-    | nil => exact False.elim (hne hd)
-    | cons d ds => simp [width, hd]
+  · simpa [width, digits, hn] using List.length_pos_iff.mpr
+      (Nat.digits_ne_nil_iff_ne_zero.mpr hn : Nat.digits 10 n ≠ [])
 
 private theorem width_le_iff (n L : ℕ) (hL : 0 < L) : width n ≤ L ↔ n < 10 ^ L := by
   by_cases hn : n = 0
@@ -43,89 +41,51 @@ private theorem extend_pattern {b L : ℕ} (hb : 0 < b) (hL : width b ≤ L) :
     exact Nat.sub_add_cancel hL
   · simpa using hd.symm
 
-private theorem exists_eligible (seen : Finset ℕ) (prev : ℕ) : ∃ x, eligible seen prev x := by
-  let M := ∑ y ∈ seen, width y
-  let L := M + width (width prev) + 1
-  obtain ⟨x, hx, hp⟩ := extend_pattern (width_pos prev) (L := L) (by dsimp [L]; omega)
-  refine ⟨x, ?_, hp⟩
-  intro hm
-  have hle : width x ≤ M := Finset.single_le_sum (f := width) (fun _ _ => Nat.zero_le _) hm
-  omega
-
-private theorem next_eligible (seen : Finset ℕ) (prev : ℕ) :
-    eligible seen prev (next seen prev) := by
+private theorem least (n : ℕ) :
+    IsLeast {x | eligible (state n).2 (a n) x} (a (n+1)) := by
   classical
-  simp only [next, dif_pos (exists_eligible seen prev)]
-  exact Nat.find_spec (exists_eligible seen prev)
+  let M := (state n).2.sup width
+  have ex : ∃ x, eligible (state n).2 (a n) x := by
+    obtain ⟨x,hx,hs⟩ := extend_pattern (width_pos (a n)) (L := M + width (width (a n)) + 1) (by omega)
+    refine ⟨x,fun h => ?_,hs⟩
+    have : width x ≤ M := Finset.le_sup (f := width) h
+    omega
+  change IsLeast _ (next (state n).2 (a n))
+  simp only [next, dif_pos ex]
+  exact ⟨Nat.find_spec ex, fun _ h => Nat.find_min' ex h⟩
 
-private theorem next_le {seen : Finset ℕ} {prev x : ℕ} (h : eligible seen prev x) :
-    next seen prev ≤ x := by
-  classical
-  simp only [next, dif_pos (exists_eligible seen prev)]
-  exact Nat.find_min' (exists_eligible seen prev) h
-
-private theorem a_succ (n : ℕ) : a (n + 1) = next (state n).2 (a n) := rfl
-
-private theorem seen_iff (n x : ℕ) : x ∈ (state n).2 ↔ ∃ j ≤ n, a j = x := by
+private theorem seen (n x : ℕ) : x ∈ (state n).2 ↔ ∃ j < n+1, a j = x := by
   induction n with
   | zero => simp [state, a, eq_comm]
   | succ n ih =>
-    change x ∈ insert (a (n + 1)) (state n).2 ↔ ∃ j ≤ n + 1, a j = x
-    rw [Finset.mem_insert, ih]
-    constructor
-    · rintro (h | ⟨j, hj, heq⟩)
-      · exact ⟨n + 1, le_rfl, h.symm⟩
-      · exact ⟨j, hj.trans (Nat.le_succ _), heq⟩
-    · rintro ⟨j, hj, heq⟩
-      by_cases h : j = n + 1
-      · exact Or.inl (h ▸ heq).symm
-      · exact Or.inr ⟨j, by omega, heq⟩
+    change x ∈ insert (a (n + 1)) (state n).2 ↔ _
+    rw [Nat.exists_lt_succ_right, Finset.mem_insert, ih, show x = a (n+1) ↔ a (n+1) = x by exact eq_comm, or_comm]
 
-private theorem a_injective : Function.Injective a := by
-  have distinct {i j : ℕ} (h : i < j) : a i ≠ a j := by
-    intro heq
-    obtain ⟨k, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
-    have fresh := (next_eligible (state k).2 (a k)).1
-    rw [← a_succ] at fresh
-    exact fresh ((seen_iff k _).mpr ⟨i, by omega, heq⟩)
-  intro i j heq
-  rcases lt_trichotomy i j with h | h | h
-  · exact False.elim (distinct h heq)
-  · exact h
-  · exact False.elim (distinct h heq.symm)
+private theorem inj : Function.Injective a := by
+  apply Function.Injective.of_lt_imp_ne
+  rintro i (_ | j) h e
+  · omega
+  exact (least j).1.1 ((seen j _).mpr ⟨i,h,e⟩)
 
-private theorem width_unbounded (L : ℕ) : ∃ n, L < width (a n) := by
-  by_contra! h
-  have hp : 0 < L := (width_pos (a 0)).trans_le (h 0)
-  let f (i : Fin (10 ^ L + 1)) : Fin (10 ^ L) :=
-    ⟨a i, (width_le_iff (a i) L hp).mp (h i)⟩
-  have hf : Function.Injective f := fun i j hij =>
-    Fin.ext (a_injective (congrArg Fin.val hij))
-  have hc := Fintype.card_le_of_injective f hf
-  simp only [Fintype.card_fin] at hc
-  omega
-
-/-- At the first visit to width at least L, all numbers of width L are still unused. -/
+-- A first crossing cannot skip a positive width, since a zero-padded
+-- extension of the last width is still available there.
 private theorem visits_width {L : ℕ} (hL : 0 < L) : ∃ n, width (a n) = L := by
-  let h : ∃ n, L ≤ width (a n) := (width_unbounded L).imp fun _ hn => hn.le
+  have h : ∃ n, L ≤ width (a n) := by
+    obtain ⟨N,hN⟩ := ((Set.finite_Iio (10^L)).preimage inj.injOn).bddAbove
+    exact ⟨N+1,le_of_not_gt fun e => (Nat.lt_succ_self N).not_ge
+      (hN ((width_le_iff _ _ hL).mp e.le))⟩
   let n := Nat.find h
-  have hn : L ≤ width (a n) := Nat.find_spec h
-  refine ⟨n, hn.antisymm' ?_⟩
-  cases hn0 : n with
-  | zero =>
-    change width 0 ≤ L
-    simpa [width, digits] using (show 1 ≤ L by omega)
+  refine ⟨n,le_antisymm ?_ (Nat.find_spec h)⟩
+  cases he : n with
+  | zero => exact hL
   | succ k =>
-    have earlier (j : ℕ) (hj : j ≤ k) : width (a j) < L :=
-      lt_of_not_ge (Nat.find_min h (show j < Nat.find h by change j < n; omega))
-    obtain ⟨x, hx, hp⟩ := extend_pattern (width_pos (a k))
-      (L := L) ((width_le_self (width_pos (a k))).trans (earlier k le_rfl).le)
-    have fresh : x ∉ (state k).2 := by
-      intro hm
-      obtain ⟨j, hj, heq⟩ := (seen_iff k x).mp hm
-      exact (earlier j hj).ne (heq ▸ hx)
-    rw [a_succ]
-    exact (width_mono (next_le ⟨fresh, hp⟩)).trans_eq hx
+    have prev (j : ℕ) (hj : j < k+1) : width (a j) < L :=
+      lt_of_not_ge (Nat.find_min h (show j < n by omega))
+    obtain ⟨x,hx,hp⟩ := extend_pattern (width_pos (a k)) (L := L)
+      ((width_le_self (width_pos (a k))).trans (prev k (by omega)).le)
+    refine (width_mono ((least k).2 ⟨fun hm => ?_,hp⟩)).trans_eq hx
+    obtain ⟨j,hj,rfl⟩ := (seen k x).mp hm
+    exact (prev j hj).ne hx
 
 private theorem digits_injective : Function.Injective digits := by
   intro x y h
@@ -136,25 +96,22 @@ private theorem digits_injective : Function.Injective digits := by
     · simpa [digits, hz] using Nat.ofDigits_digits 10 z
   rw [← he x, ← he y, h]
 
-private theorem a_surjective : Function.Surjective a := by
+theorem surj : Function.Surjective a := by
   intro m
   by_cases hm : m = 0
-  · exact ⟨0, hm.symm⟩
-  obtain ⟨n, hn⟩ := visits_width (Nat.pos_of_ne_zero hm)
-  by_cases hseen : m ∈ (state n).2
-  · obtain ⟨j, -, hj⟩ := (seen_iff n m).mp hseen
-    exact ⟨j, hj⟩
-  refine ⟨n + 1, ?_⟩
-  have hel : eligible (state n).2 (a n) m := ⟨hseen, by
+  · exact ⟨0,hm.symm⟩
+  obtain ⟨n,hn⟩ := visits_width (Nat.pos_of_ne_zero hm)
+  by_cases old : m ∈ (state n).2
+  · obtain ⟨i,_,e⟩ := (seen n m).mp old
+    exact ⟨i,e⟩
+  have h := least n
+  have le : a (n+1) ≤ m := h.2 ⟨old,by
     change (digits (width (a n))).IsInfix (digits m)
     rw [hn]⟩
-  have hle : a (n + 1) ≤ m := by rw [a_succ]; exact next_le hel
-  have hf : (digits m).IsInfix (digits (a (n + 1))) := by
-    rw [a_succ]
-    simpa only [hn] using (next_eligible (state n).2 (a n)).2
-  exact digits_injective (hf.eq_of_length (hf.length_le.antisymm (width_mono hle))).symm
+  have inf : (digits m).IsInfix (digits (a (n+1))) := by rw [← hn]; exact h.1.2
+  exact ⟨n+1,digits_injective (inf.eq_of_length (inf.length_le.antisymm (width_mono le))).symm⟩
 
 end OMA.A269631
 
 theorem OMA.solution : type_of% @OMA.S_oeis_a269631.main :=
-  ⟨OMA.A269631.a_injective, OMA.A269631.a_surjective⟩
+  ⟨OMA.A269631.inj, OMA.A269631.surj⟩

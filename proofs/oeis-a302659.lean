@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a302659
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a302659.lean
 
 namespace OMA.A302659
 
@@ -17,12 +18,7 @@ private theorem alt_addend (ds : List ℕ) (z : ℤ) :
     ring
 
 private theorem alt_append (ds es : List ℕ) (z : ℤ) :
-    alt (ds ++ es) z = alt ds (alt es z) := by
-  induction ds with
-  | nil => rfl
-  | cons d ds ih =>
-    change (d : ℤ) - alt (ds ++ es) z = (d : ℤ) - alt ds (alt es z)
-    rw [ih]
+    alt (ds ++ es) z = alt ds (alt es z) := by simp [alt]
 
 private theorem alt_zeroes (k : ℕ) : alt (List.replicate k 0) 0 = 0 := by
   induction k with
@@ -76,125 +72,80 @@ private theorem large_pow {b : ℕ} (hb : 2 ≤ b) (N : ℕ) :
   have hlarge := Nat.lt_two_pow_self (n := 2*N+1)
   omega
 
-private theorem neighbours_unbounded {b : ℕ} (hb : 2 ≤ b) (x N : ℕ) :
-    ∃ m : ℕ, N < m ∧ alternatingDigitSum b (x * m) = 0 := by
-  by_cases hx : x = 0
-  · exact ⟨N + 1, by omega, by simp [hx, alternatingDigitSum]⟩
-  obtain ⟨k,hodd,hpow⟩ := large_pow hb (max x N)
-  refine ⟨1+b^k,by omega,mirror_small (by omega) hodd (by omega) ?_⟩
-  exact (le_max_left _ _).trans_lt hpow
+-- The recursion sees exactly the part of the prefix needed by Eligible.
+private noncomputable def seq (b n : ℕ) : ℕ := by
+  classical
+  exact Nat.strongRecOn n fun k prev => if k = 0 then 1 else
+    sInf {m | Eligible b (fun j => if h : j < k then prev j h else 0) (k-1) m}
 
-private def Choices (b x : ℕ) (used : Finset ℕ) : Set ℕ :=
-  {m | 0 < m ∧ m ∉ used ∧ alternatingDigitSum b (x * m) = 0}
-
-private theorem choices_nonempty {b : ℕ} (hb : 2 ≤ b) (x : ℕ) (used : Finset ℕ) :
-    (Choices b x used).Nonempty := by
-  obtain ⟨m, hm, hzero⟩ := neighbours_unbounded hb x (used.sup id)
-  refine ⟨m, by omega, ?_, hzero⟩
-  exact fun h => (not_le_of_gt hm) (Finset.le_sup (f := id) h)
-
-private noncomputable def state (b : ℕ) : ℕ → Finset ℕ × ℕ
-  | 0 => ({1}, 1)
-  | n + 1 =>
-    let (used, previous) := state b n
-    let next := sInf (Choices b previous used)
-    (insert next used, next)
-
-private noncomputable def term (b n : ℕ) : ℕ := (state b n).2
-
-private theorem used_iff (b n m : ℕ) :
-    m ∈ (state b n).1 ↔ ∃ i ≤ n, term b i = m := by
-  induction n with
-  | zero => simp [state, term, eq_comm]
-  | succ n ih =>
-    have hmem : m ∈ (state b (n + 1)).1 ↔ m = term b (n + 1) ∨ m ∈ (state b n).1 := by
-      simp [state, term]
-    rw [hmem, ih]
-    constructor
-    · rintro (h | ⟨i, hi, he⟩)
-      · exact ⟨n + 1, le_rfl, h.symm⟩
-      · exact ⟨i, by omega, he⟩
-    · rintro ⟨i, hi, he⟩
-      rcases eq_or_lt_of_le hi with rfl | hi
-      · exact Or.inl he.symm
-      · exact Or.inr ⟨i, by omega, he⟩
-
-private theorem least_next {b : ℕ} (hb : 2 ≤ b) (n : ℕ) :
-    IsLeast {m | Eligible b (term b) n m} (term b (n + 1)) := by
-  have hset : Choices b (term b n) (state b n).1 = {m | Eligible b (term b) n m} := by
+private theorem least {b : ℕ} (hb : 2 ≤ b) (n : ℕ) :
+    IsLeast {m | Eligible b (seq b) n m} (seq b (n+1)) := by
+  have eq : seq b (n+1) = sInf {m | Eligible b (seq b) n m} := by
+    unfold seq
+    rw [Nat.strongRecOn_eq]
+    simp only [Nat.succ_ne_zero, if_false, Nat.add_sub_cancel]
+    congr 1
     ext m
-    unfold Choices Eligible
-    simp only [Set.mem_ofPred_eq, used_iff, not_exists, not_and]
-  have h := isLeast_csInf (choices_nonempty hb (term b n) (state b n).1)
-  change IsLeast (Choices b (term b n) (state b n).1) (term b (n + 1)) at h
-  rwa [hset] at h
+    simp only [Set.mem_ofPred_eq, Eligible, Nat.lt_succ_self, dif_pos]
+    refine and_congr_right fun _ => and_congr_left fun _ => ?_
+    exact forall_congr' fun j => forall_congr' fun hj => by simp [show j < n+1 by omega]
+  rw [eq]
+  apply isLeast_csInf
+  let M := (Finset.range (n+1)).sup (seq b)
+  have bound (i) (hi : i ≤ n) : seq b i ≤ M := Finset.le_sup (f := seq b) (Finset.mem_range.mpr (Nat.lt_succ_of_le hi))
+  obtain ⟨k,hk,hpow⟩ := large_pow hb M
+  refine ⟨1+b^k,by omega,fun j hj => by have := bound j hj; omega,?_⟩
+  by_cases hx : seq b n = 0
+  · simp [hx, alternatingDigitSum]
+  exact mirror_small hb hk (Nat.pos_of_ne_zero hx) ((bound n le_rfl).trans_lt hpow)
 
-theorem exists_greedy {b : ℕ} (hb : 2 ≤ b) :
-    ∃ a : ℕ → ℕ, a 0 = 1 ∧ (∀ n, IsLeast {m | Eligible b a n m} (a (n + 1))) ∧
-      (∀ n, 0 < a n) ∧ Function.Injective a := by
-  refine ⟨term b, rfl, least_next hb, ?_, ?_⟩
-  · rintro (_ | n)
-    · change 0 < 1
-      exact Nat.zero_lt_one
-    · exact (least_next hb n).1.1
-  · apply Function.Injective.of_lt_imp_ne
-    intro i j hij
-    obtain ⟨n, rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
-    exact (least_next hb n).1.2.1 i (by omega)
-
--- An omitted mirrored number would force every term to stay below it.
-private theorem visits_mirror {b k : ℕ} (hb : 2 ≤ b) (hk : Odd k) {a : ℕ → ℕ}
-    (hstart : a 0 = 1) (hpos : ∀ n, 0 < a n) (hinj : Function.Injective a)
-    (hgreedy : ∀ n, IsLeast {m | Eligible b a n m} (a (n+1))) :
-    ∃ i, a i = 1+b^k := by
-  by_contra! hmiss
-  have hsmall : ∀ i, a i < 1+b^k := by
-    intro i
-    induction i with
-    | zero =>
-      rw [hstart]
-      have : 0 < b^k := by positivity
-      omega
-    | succ i ih =>
-      have h : Eligible b a i (1+b^k) :=
-        ⟨by positivity,fun j _ => hmiss j,mirror_neighbor (by omega) hk (hpos i) (by omega)⟩
-      exact lt_of_le_of_ne ((hgreedy i).2 h) (hmiss (i+1))
-  have hf : {i : ℕ | a i < 1+b^k}.Finite :=
-    (Set.finite_Iio (1+b^k)).preimage hinj.injOn
-  have he : {i : ℕ | a i < 1+b^k} = Set.univ := Set.eq_univ_of_forall hsmall
-  exact Set.infinite_univ (he ▸ hf)
+open Finset
 
 theorem all_visited : type_of% @OMA.S_oeis_a302659.main := by
   intro b hb
-  obtain ⟨a,hstart,hgreedy,hpos,hinj⟩ := exists_greedy hb
-  refine ⟨a,hstart,hgreedy,?_⟩
-  intro m hm
-  have hmfound : ∃ i, a i = m := by
-    by_contra! hmiss
-    have hfinite : {i : ℕ | a i ≤ m}.Finite :=
-      (Set.finite_Iic m).preimage hinj.injOn
-    obtain ⟨N,hN⟩ := hfinite.bddAbove
-    let visited := (Finset.range (N+1)).image a
-    obtain ⟨k,hodd,hpow⟩ := large_pow hb (max m (visited.sup id))
-    obtain ⟨i,hi⟩ := visits_mirror hb hodd hstart hpos hinj hgreedy
-    have hiN : N < i := by
-      by_contra! hle
-      have hmem : 1+b^k ∈ visited :=
-        Finset.mem_image.mpr ⟨i,Finset.mem_range.mpr (by omega),hi⟩
-      have hbnd := Finset.le_sup (f := id) hmem
-      have h := (le_max_right m (visited.sup id)).trans_lt hpow
-      have hlt : visited.sup id < 1+b^k := by omega
-      exact (not_le_of_gt hlt) hbnd
-    have hzero : alternatingDigitSum b (a i * m) = 0 := by
-      rw [hi,mul_comm]
-      exact mirror_small (by omega) hodd hm ((le_max_left _ _).trans_lt hpow)
-    have h : Eligible b a i m := ⟨hm,fun j _ => hmiss j,hzero⟩
-    have hbound : i+1 ≤ N := hN ((hgreedy i).2 h)
+  let a := seq b
+  have ha : a 0 = 1 := by unfold a seq; rw [Nat.strongRecOn_eq]; simp
+  have greedy (n) : IsLeast {m | Eligible b a n m} (a (n+1)) := least hb n
+  have pos : ∀ i, 0 < a i := by
+    rintro (_ | i)
+    · simp [ha]
+    exact (greedy i).1.1
+  have inj : Function.Injective a := by
+    apply Function.Injective.of_lt_imp_ne
+    rintro i (_ | j) e
+    · omega
+    exact (greedy j).1.2.1 i (Nat.le_of_lt_succ e)
+  refine ⟨a,ha,greedy,fun m hm => ?_⟩
+  suffices h : ∃ i, a i = m by
+    obtain ⟨i,hi⟩ := h
+    exact ⟨i,hi,fun _ hj => inj (hj.trans hi.symm)⟩
+  by_contra! miss
+  obtain ⟨N,hN⟩ := ((Set.finite_Iic m).preimage inj.injOn).bddAbove
+  obtain ⟨k,hk,hpow⟩ := large_pow hb (max m ((range (N+1)).sup a))
+  -- Cross a large mirrored value for the first time. The previous term
+  -- fits in one block, so the greedy rule must hit the mirror exactly.
+  have ex : ∃ j, 1+b^k ≤ a j := by
+    obtain ⟨T,hT⟩ := ((Set.finite_Iic (b^k)).preimage inj.injOn).bddAbove
+    exact ⟨T+1,by by_contra! h; exact (Nat.lt_succ_self T).not_ge (hT (by omega : a (T+1) ≤ b^k))⟩
+  let j := Nat.find ex
+  have lower : 1+b^k ≤ a j := Nat.find_spec ex
+  have late : N < j := by
+    by_contra! h
+    have := le_sup (f := a) (mem_range.mpr (by omega : j < N+1))
     omega
-  obtain ⟨i,hi⟩ := hmfound
-  exact ⟨i,hi,fun j hj => hinj (hj.trans hi.symm)⟩
+  have eq : a j = 1+b^k := by
+    obtain ⟨i,hi⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
+    have prev (t : ℕ) (ht : t ≤ i) : a t < 1+b^k :=
+      lt_of_not_ge (Nat.find_min ex (show t < j by omega))
+    refine le_antisymm ?_ lower
+    rw [hi]
+    exact (greedy i).2 ⟨by omega,fun t ht => (prev t ht).ne,
+      mirror_neighbor hb hk (pos i) (by have := prev i le_rfl; omega)⟩
+  have small : a (j+1) ≤ m := (greedy j).2 ⟨hm,fun i _ => miss i,by
+    rw [eq,mul_comm]
+    exact mirror_small hb hk hm (by omega)⟩
+  exact (Nat.lt_succ_of_lt late).not_ge (hN small)
 
 end OMA.A302659
 
-theorem OMA.solution : type_of% @OMA.S_oeis_a302659.main :=
-  OMA.A302659.all_visited
+theorem OMA.solution : type_of% @OMA.S_oeis_a302659.main := OMA.A302659.all_visited
