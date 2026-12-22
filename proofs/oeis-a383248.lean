@@ -1,69 +1,66 @@
 import OMAStatements.S_oeis_a383248
 
+/- All repdigits of eights occur. The terms immediately after them cannot
+   all be bounded by the same missing admissible number. -/
 open OMA.S_oeis_a383248
 
-theorem OMA.solution : type_of% @OMA.S_oeis_a383248.main := by
-  have hbr : ∀ t, ∃ b, t < b ∧ admissible b ∧
-      (∀ m, admissible m → follows m b) ∧ ∀ m, admissible m → follows b m := fun t => by
-    let b := Nat.ofDigits 10 (List.replicate (t + 1) 8)
-    have hgr : ∀ k, k ≤ Nat.ofDigits 10 (List.replicate k 8) := fun k => by
-      induction k with
-      | zero => simp
-      | succ k ih => rw [List.replicate_succ, Nat.ofDigits_cons]; omega
-    have hd : Nat.digits 10 b = List.replicate (t + 1) 8 :=
-      Nat.digits_ofDigits 10 (by decide) _ (by simp) (by simp)
-    have hf : firstDigit b = 8 := by
-      rw [firstDigit, hd, List.reverse_replicate, List.replicate_succ]; rfl
-    have hl : lastDigit b = 8 := by simp [lastDigit, hd, List.replicate_succ]
-    refine ⟨b, hgr (t + 1), ⟨by simp [hd], by
-      rw [hd, List.reverse_replicate]
-      exact List.isChain_replicate_of_rel _ (by simp [digitStep])⟩,
-      fun m hm => ?_, fun _ _ => by simp [follows, hl, digitStep]⟩
-    simp only [follows, hf, digitStep]
-    intro hodd
-    cases hdig : Nat.digits 10 m with
-    | nil => simp [lastDigit, hdig] at hodd
-    | cons d ds =>
-      have : d ≠ 9 := fun he => hm.1 (by simp [hdig, he])
-      have : d < 10 := Nat.digits_lt_base (m := m) (by decide) (by simp [hdig])
-      simp [lastDigit, hdig] at hodd ⊢; omega
-  have hused : ∀ n, (state n).1 = (Finset.range n).image a := fun n => by
-    induction n with
-    | zero => simp [state]
-    | succ n ih => change insert (a n) (state n).1 = _; simp [Finset.range_add_one, ih]
-  have hpick : ∀ n, admissible (state n).2 →
-      admissible (a n) ∧ a n ∉ (state n).1 ∧ follows (state n).2 (a n) := fun n h => by
-    obtain ⟨b, hb, hadm, hin, _⟩ := hbr ((state n).1.sup id)
-    exact Nat.sInf_mem (s := {m | admissible m ∧ m ∉ (state n).1 ∧ follows (state n).2 m})
-      ⟨b, hadm, fun H => (not_lt_of_ge (Finset.le_sup (f := id) H)) hb, hin _ h⟩
-  have hprev : ∀ n, admissible (state n).2 := fun n => by
-    induction n with
+private def r (k : ℕ) := Nat.ofDigits 10 (List.replicate (k + 1) 8)
+
+private lemma digits (k : ℕ) : Nat.digits 10 (r k) = List.replicate (k + 1) 8 :=
+  Nat.digits_ofDigits 10 (by decide) _ (by simp) (by simp)
+
+private lemma many : (Set.range r).Infinite :=
+  Set.infinite_range_of_injective fun i j e => by
+    simpa [digits] using congrArg (fun n => (Nat.digits 10 n).length) e
+
+private lemma valid (k : ℕ) : admissible (r k) := by
+  refine ⟨by simp [digits], ?_⟩
+  rw [digits, List.reverse_replicate]
+  exact List.isChain_replicate_of_rel _ (by simp [digitStep])
+
+private lemma before {x} (h : admissible x) (k) : follows x (r k) := by
+  rw [follows, firstDigit, digits, List.reverse_replicate, List.replicate_succ]
+  simp only [List.headD_cons, digitStep, lastDigit]
+  cases e : Nat.digits 10 x with
+  | nil => simp
+  | cons d ds =>
+    have : d ≠ 9 := fun g => h.1 (by simp [e,g])
+    have : d < 10 := Nat.digits_lt_base (m := x) (by decide) (by simp [e])
+    simp; omega
+
+private lemma used (n : ℕ) : (state n).1 = (Finset.range n).image a := by
+  induction n with
+  | zero => rfl
+  | succ n ih => change insert (a n) (state n).1 = _; rw [ih, Finset.range_add_one, Finset.image_insert]
+
+private lemma pick (n : ℕ) : admissible (a n) ∧ a n ∉ (state n).1 := by
+  induction n using Nat.strong_induction_on
+  rename_i n ih
+  have h : admissible (state n).2 := by
+    cases n with
     | zero => simp [state, admissible]
-    | succ n ih => exact (hpick n ih).1
-  have hch (n : ℕ) := hpick n (hprev n)
-  have hinj : Function.Injective a := fun i j eq => by
-    have hne : ∀ {x y}, x < y → a x ≠ a y := fun h e =>
-      (hch _).2.1 (by rw [hused]; exact Finset.mem_image.2 ⟨_, Finset.mem_range.2 h, e⟩)
-    rcases lt_trichotomy i j with h | h | h
-    · exact (hne h eq).elim
-    · exact h
-    · exact (hne h eq.symm).elim
-  have hfree : ∀ {m}, (¬ ∃ n, a n = m) → ∀ n, m ∉ (state n).1 := fun hm n h => by
-    rw [hused] at h; obtain ⟨i, _, hi⟩ := Finset.mem_image.1 h; exact hm ⟨i, hi⟩
-  refine ⟨hinj, fun m => ⟨fun ⟨n, h⟩ => h ▸ (hch n).1, fun hm => ?_⟩⟩
-  by_contra h
-  obtain ⟨N, hN⟩ := ((Set.finite_Iic m).preimage hinj.injOn).bddAbove
-  obtain ⟨b, hb, hadm, hin, hout⟩ := hbr ((state (N + 1)).1.sup id)
-  have hbo : ∃ j, a j = b := by
-    by_contra hb'
-    exact (Set.infinite_range_of_injective hinj) ((Set.finite_le_nat b).subset
-      (Set.range_subset_iff.2 fun n => Nat.sInf_le ⟨hadm, hfree hb' n, hin _ (hprev n)⟩))
-  obtain ⟨j, hj⟩ := hbo
-  have hlg : N < j := by
-    by_contra! hjN
-    exact (not_lt_of_ge (Finset.le_sup (f := id) (by
-      rw [hused]; exact Finset.mem_image.2 ⟨j, Finset.mem_range.2 (by omega), hj⟩))) hb
-  have hsm : a (j + 1) ≤ m :=
-    Nat.sInf_le ⟨hm, hfree h (j + 1), by change follows (a j) m; rw [hj]; exact hout m hm⟩
-  have := hN hsm
-  omega
+    | succ n => exact (ih n (by omega)).1
+  obtain ⟨_, ⟨k, rfl⟩, f⟩ := many.exists_notMem_finset (state n).1
+  have w := Nat.sInf_mem (s := {m | admissible m ∧ m ∉ (state n).1 ∧ follows (state n).2 m})
+    ⟨r k, valid k, f, before h k⟩
+  exact ⟨w.1, w.2.1⟩
+
+theorem OMA.solution : type_of% @OMA.S_oeis_a383248.main := by
+  have inj : Function.Injective a := .of_lt_imp_ne fun i j h e =>
+    (pick j).2 (by rw [used]; exact Finset.mem_image.mpr ⟨i, Finset.mem_range.mpr h, e⟩)
+  have hit (m) (hm : admissible m) (hs : {i | follows (a i) m}.Infinite) : ∃ n, a n = m := by
+    by_contra miss
+    apply hs
+    apply ((Set.finite_Iic m).preimage (inj.comp Nat.succ_injective).injOn).subset
+    intro i hi
+    exact Nat.sInf_le ⟨hm, fun u => by
+      rw [used] at u
+      obtain ⟨j, _, e⟩ := Finset.mem_image.mp u
+      exact miss ⟨j, e⟩, hi⟩
+  refine ⟨inj, fun m => ⟨by rintro ⟨i,rfl⟩; exact (pick i).1, fun hm => hit m hm ?_⟩⟩
+  intro finite
+  apply many
+  apply (finite.image a).subset
+  rintro _ ⟨k,rfl⟩
+  obtain ⟨i, e⟩ := hit _ (valid k) (Set.infinite_univ.mono fun i _ => before (pick i).1 k)
+  exact ⟨i, by simp [e, follows, lastDigit, digits, List.replicate_succ, digitStep], e⟩
