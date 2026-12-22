@@ -1,4 +1,5 @@
 import OMAStatements.S_oeis_a344162
+-- Source: https://github.com/lefttosolve2/open-math-agents/blob/e0c16813a6527cdba92c0750339e91367240dd89/proofs/oeis-a344162.lean
 import Mathlib
 
 namespace OMA.P_oeis_a344162
@@ -19,84 +20,59 @@ theorem tp_succ (n : ℕ) : tp (n + 1) = tp n + if tMem n then 1 else 0 := by
   · rw [Finset.card_insert_of_notMem (by simp)]
   · simp
 
-theorem sp_form (j : ℕ) : sp (3 * j + 1) = 2 * j ∧ sp (3 * j + 2) = 2 * j + 1 ∧
-    sp (3 * j + 3) = 2 * j + 1 := by
-  induction j with
-  | zero => refine ⟨by decide, by decide, by decide⟩
-  | succ k ih =>
-    have h1 : sp (3 * (k + 1) + 1) = 2 * (k + 1) := by
-      rw [show 3 * (k + 1) + 1 = (3 * k + 3) + 1 by ring, sp_succ, ih.2.2]
-      rw [if_pos (by simp only [sMem]; omega)]
+-- Both prefix counts follow from the same division into blocks of three.
+theorem counts (n : ℕ) : tp n = n / 3 ∧ sp n = n - 1 - n / 3 := by
+  induction n with
+  | zero => decide
+  | succ n ih =>
+    rw [sp_succ, tp_succ, ih.1, ih.2]
+    by_cases h : n % 3 = 2
+    · rw [if_pos (show tMem n from h), if_neg (show ¬ sMem n from fun e => e.2 h)]
       omega
-    have h2 : sp (3 * (k + 1) + 2) = 2 * (k + 1) + 1 := by
-      rw [show 3 * (k + 1) + 2 = (3 * (k + 1) + 1) + 1 by ring, sp_succ, h1]
-      rw [if_pos (by simp only [sMem]; omega)]
-    have h3 : sp (3 * (k + 1) + 3) = 2 * (k + 1) + 1 := by
-      rw [show 3 * (k + 1) + 3 = (3 * (k + 1) + 2) + 1 by ring, sp_succ, h2]
-      rw [if_neg (by simp only [sMem]; omega)]
-    exact ⟨h1, h2, h3⟩
-
-theorem tp_form (j : ℕ) : tp (3 * j) = j ∧ tp (3 * j + 1) = j ∧ tp (3 * j + 2) = j := by
-  induction j with
-  | zero => refine ⟨by decide, by decide, by decide⟩
-  | succ k ih =>
-    have h1 : tp (3 * (k + 1)) = k + 1 := by
-      rw [show 3 * (k + 1) = (3 * k + 2) + 1 by ring, tp_succ, ih.2.2]
-      rw [if_pos (by simp only [tMem]; omega)]
-    have h2 : tp (3 * (k + 1) + 1) = k + 1 := by
-      rw [tp_succ, h1, if_neg (by simp only [tMem]; omega)]
-    have h3 : tp (3 * (k + 1) + 2) = k + 1 := by
-      rw [show 3 * (k + 1) + 2 = (3 * (k + 1) + 1) + 1 by ring, tp_succ, h2]
-      rw [if_neg (by simp only [tMem]; omega)]
-    exact ⟨h1, h2, h3⟩
+    · rw [if_neg (show ¬ tMem n from h)]
+      rcases Nat.eq_zero_or_pos n with rfl | hn
+      · decide
+      · rw [if_pos (show sMem n from ⟨hn,h⟩)]
+        omega
 
 theorem w_t (j : ℕ) : w (3 * j + 2) = 1 :: w j := by
   rcases j with _ | k
   · simp [w]
   · rw [show 3 * (k + 1) + 2 = (3 * k + 2) + 3 by ring, w,
       if_neg (by simp only [sMem]; omega), show (3 * k + 2) + 3 = 3 * (k + 1) + 2 by ring,
-      (tp_form (k + 1)).2.2]
+      (counts _).1, show (3*(k+1)+2)/3 = k+1 by omega]
 
 theorem w_s1 (j : ℕ) : w (3 * j + 1) = 0 :: w (2 * j) := by
   rcases j with _ | k
   · simp [w]
   · rw [show 3 * (k + 1) + 1 = (3 * k + 1) + 3 by ring, w,
       if_pos (by simp only [sMem]; omega), show (3 * k + 1) + 3 = 3 * (k + 1) + 1 by ring,
-      (sp_form (k + 1)).1]
+      (counts _).2, show 3*(k+1)+1-1-(3*(k+1)+1)/3 = 2*(k+1) by omega]
 
 theorem w_s3 (j : ℕ) : w (3 * j + 3) = 0 :: w (2 * j + 1) := by
   rw [show 3 * j + 3 = (3 * j) + 3 by ring, w,
-    if_pos (by simp only [sMem]; omega), (sp_form j).2.2]
+    if_pos (by simp only [sMem]; omega), (counts _).2,
+    show 3*j+3-1-(3*j+3)/3 = 2*j+1 by omega]
 
 theorem cases3 (m : ℕ) : m = 0 ∨ (∃ j, m = 3 * j + 1) ∨ (∃ j, m = 3 * j + 2) ∨
     (∃ j, m = 3 * j + 3) := by
-  rcases Nat.even_or_odd m with _ | _ <;>
-  · have := Nat.mod_lt m (show 3 > 0 by norm_num)
-    have hm := Nat.div_add_mod m 3
-    interval_cases h : m % 3
-    · rcases Nat.eq_zero_or_pos (m / 3) with h0 | h0
-      · left; omega
-      · right; right; right; exact ⟨m / 3 - 1, by omega⟩
-    · right; left; exact ⟨m / 3, by omega⟩
-    · right; right; left; exact ⟨m / 3, by omega⟩
+  rcases Nat.eq_zero_or_pos m with h | h
+  · exact Or.inl h
+  let j := (m-1)/3
+  have e : m = 3*j+1 ∨ m = 3*j+2 ∨ m = 3*j+3 := by unfold j; omega
+  rcases e with e | e | e
+  · exact .inr (.inl ⟨j,e⟩)
+  · exact .inr (.inr (.inl ⟨j,e⟩))
+  · exact .inr (.inr (.inr ⟨j,e⟩))
 
 theorem w_bin (m : ℕ) : ∀ x ∈ w m, x < 2 := by
   induction m using Nat.strong_induction_on with
   | _ m ih =>
-    rcases cases3 m with rfl | ⟨j, rfl⟩ | ⟨j, rfl⟩ | ⟨j, rfl⟩
+    rcases cases3 m with rfl | ⟨j,rfl⟩ | ⟨j,rfl⟩ | ⟨j,rfl⟩
     · simp [w]
-    · rw [w_s1]; intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · norm_num
-      · exact ih _ (by omega) x hx
-    · rw [w_t]; intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · norm_num
-      · exact ih _ (by omega) x hx
-    · rw [w_s3]; intro x hx
-      rcases List.mem_cons.1 hx with rfl | hx
-      · norm_num
-      · exact ih _ (by omega) x hx
+    · rw [w_s1, List.forall_mem_cons]; exact ⟨by decide, ih _ (by omega)⟩
+    · rw [w_t, List.forall_mem_cons]; exact ⟨by decide, ih _ (by omega)⟩
+    · rw [w_s3, List.forall_mem_cons]; exact ⟨by decide, ih _ (by omega)⟩
 
 theorem w_inj : ∀ i j : ℕ, w i = w j → i = j := by
   intro i
@@ -126,14 +102,6 @@ theorem w_surj : ∀ u : List ℕ, (∀ x ∈ u, x < 2) → ∃ j, w j = u := by
       · exact ⟨3 * j + 3, by rw [w_s3, show 2 * j + 1 = k by omega, hk]⟩
     · exact ⟨3 * k + 2, by rw [w_t, hk]⟩
 
-/-- A word starting with 1 sits at position 3j+2 with w j the tail. -/
-theorem w_one (m : ℕ) (u : List ℕ) (h : w m = 1 :: u) : ∃ j, m = 3 * j + 2 ∧ w j = u := by
-  rcases cases3 m with rfl | ⟨j, rfl⟩ | ⟨j, rfl⟩ | ⟨j, rfl⟩
-  · simp [w] at h
-  · rw [w_s1] at h; simp at h
-  · rw [w_t] at h; exact ⟨j, rfl, (List.cons.inj h).2⟩
-  · rw [w_s3] at h; simp at h
-
 theorem bin_form (n : ℕ) (hn : 1 ≤ n) : ∃ u : List ℕ, (Nat.digits 2 n).reverse = 1 :: u ∧
     ∀ x ∈ u, x < 2 := by
   have hne : Nat.digits 2 n ≠ [] := Nat.digits_ne_nil_iff_ne_zero.2 (by omega)
@@ -149,58 +117,45 @@ theorem bin_form (n : ℕ) (hn : 1 ≤ n) : ∃ u : List ℕ, (Nat.digits 2 n).r
     rw [List.mem_reverse] at hx
     exact Nat.digits_lt_base (by norm_num) (List.dropLast_subset _ hx)
 
-theorem a_spec (n : ℕ) (hn : 1 ≤ n) : ∃ u j, (Nat.digits 2 n).reverse = 1 :: u ∧
-    w j = u ∧ a n = 3 * j + 2 := by
-  obtain ⟨u, hu, hu2⟩ := bin_form n hn
-  obtain ⟨j, hj⟩ := w_surj u hu2
-  have hmem : 3 * j + 2 ∈ {m : ℕ | 1 ≤ m ∧ w m = (Nat.digits 2 n).reverse} :=
-    ⟨by omega, by rw [w_t, hj, hu]⟩
-  have hne : ({m : ℕ | 1 ≤ m ∧ w m = (Nat.digits 2 n).reverse} : Set ℕ).Nonempty := ⟨_, hmem⟩
-  have hin := Nat.sInf_mem hne
-  obtain ⟨_, hw⟩ := hin
-  obtain ⟨j', hj', hwj'⟩ := w_one _ _ (hw.trans hu)
-  have : j' = j := w_inj _ _ (hwj'.trans hj.symm)
-  exact ⟨u, j, hu, hj, by unfold a; rw [hj', this]⟩
+-- For a binary expansion beginning in 1, the tail index determines
+-- the full index uniquely by injectivity of w.
+theorem position {n j : ℕ} (h : (Nat.digits 2 n).reverse = 1 :: w j) :
+    a n = 3*j+2 := by
+  have hm : 3*j+2 ∈ {m : ℕ | 1 ≤ m ∧ w m = (Nat.digits 2 n).reverse} :=
+    ⟨by omega,by rw [w_t,h]⟩
+  have hw : w (a n) = (Nat.digits 2 n).reverse := (Nat.sInf_mem ⟨_,hm⟩).2
+  exact w_inj _ _ (hw.trans hm.2.symm)
 
-theorem mod3 (n : ℕ) (hn : 1 ≤ n) : OMA.S_oeis_a344162.a n % 3 = 2 := by
-  obtain ⟨u, j, -, -, h⟩ := a_spec n hn
+theorem index {n j : ℕ} (h : (Nat.digits 2 n).reverse = 1 :: w j) :
+    (a n - 2) / 3 = j := by
+  rw [position h]
+  omega
+
+theorem mod3 (n : ℕ) (hn : 1 ≤ n) : a n % 3 = 2 := by
+  obtain ⟨u, hu, bu⟩ := bin_form n hn
+  obtain ⟨j, rfl⟩ := w_surj u bu
+  rw [position hu]
   omega
 
 theorem sol : type_of% @OMA.S_oeis_a344162.main := by
   refine ⟨Set.mapsTo_univ _ _, ?_, ?_⟩
-  · intro n hn m hm hnm
-    obtain ⟨u, j, hu, hj, h⟩ := a_spec n hn
-    obtain ⟨v, k, hv, hk, h'⟩ := a_spec m hm
-    simp only [h, h'] at hnm
-    have hjk : j = k := by omega
-    subst hjk
-    have : (Nat.digits 2 n).reverse = (Nat.digits 2 m).reverse := by rw [hu, hv, ← hj, ← hk]
-    rw [List.reverse_inj] at this
-    exact Nat.digits_inj_iff.1 this
+  · intro n hn m hm e
+    obtain ⟨u,hu,bu⟩ := bin_form n hn
+    obtain ⟨v,hv,bv⟩ := bin_form m hm
+    obtain ⟨j,rfl⟩ := w_surj u bu
+    obtain ⟨k,rfl⟩ := w_surj v bv
+    have eq : j = k := (index hu).symm.trans (e.trans (index hv))
+    exact Nat.digits_inj_iff.1 (List.reverse_inj.mp (by rw [hu,hv,eq]))
   · intro j _
-    set u := w j
-    let L := u.reverse ++ [1]
-    have hL1 : ∀ l ∈ L, l < 2 := by
-      intro l hl
-      rcases List.mem_append.1 hl with hl | hl
-      · exact w_bin j l (List.mem_reverse.1 hl)
-      · simp at hl; omega
-    have hL2 : ∀ h : L ≠ [], L.getLast h ≠ 0 := by
-      intro h; simp [L]
-    have hd : Nat.digits 2 (Nat.ofDigits 2 L) = L := Nat.digits_ofDigits 2 (by norm_num) L hL1 hL2
-    have hn : 1 ≤ Nat.ofDigits 2 L := by
-      by_contra h0
-      have : Nat.ofDigits 2 L = 0 := by omega
-      rw [this] at hd
-      simp [L] at hd
-    refine ⟨Nat.ofDigits 2 L, hn, ?_⟩
-    obtain ⟨v, k, hv, hk, h⟩ := a_spec _ hn
-    rw [hd] at hv
-    simp only [L, List.reverse_append, List.reverse_singleton, List.reverse_reverse,
-      List.singleton_append, List.cons.injEq, true_and] at hv
-    have : k = j := w_inj _ _ (hk.trans hv.symm)
-    simp only [h, this]
-    omega
+    let L := (w j).reverse ++ [1]
+    have hd : Nat.digits 2 (Nat.ofDigits 2 L) = L := by
+      apply Nat.digits_ofDigits 2 (by decide)
+      · intro x hx
+        simp only [L,List.mem_append,List.mem_reverse,List.mem_singleton] at hx
+        exact hx.elim (w_bin j x) (by rintro rfl; decide)
+      · simp [L]
+    refine ⟨Nat.ofDigits 2 L,?_,index (j := j) (by simp [hd,L])⟩
+    exact Nat.pos_of_ne_zero fun e => by simp [e,L] at hd
 
 end OMA.P_oeis_a344162
 
